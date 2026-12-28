@@ -6,7 +6,7 @@ behind (main): Needs pull (main)
 brokengit: Uncommitted changes
 clean (main): ok
 conflict (main): Needs push (main) Needs upstream (o) Uncommitted changes
-crlf (main): Uncommitted changes
+crlf (main): ok
 deleted (main): Uncommitted changes
 detached (HEAD): ok
 dirty (main): Uncommitted changes
