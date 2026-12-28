@@ -57,5 +57,5 @@ blood check && blood lint && blood test
 tests/run.sh    # needs git and a built ./mgitstatus
 ```
 
-`tests/run.sh` builds 42 small repositories, one for each situation, and compares the output with
+`tests/run.sh` builds 43 small repositories, one for each situation, and compares the output with
 `tests/expected.txt`.

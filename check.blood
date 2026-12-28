@@ -76,10 +76,18 @@ pub fn check(
     if checks.fetch { let _ = git_output(path, ["fetch", "-q"]) }
 
     let status = Status.empty()
-    if checks.stashes { status.stashes = count_stashes(git_dir) }
     let repo = (try open_exactly(path, git_dir)).ok()
-    try { read_branches(repo, config, checks, mut status)? } catch {
-        Unreadable { .. } => branches_from_git(path, checks, mut status),
+    let in_process = try { read_branches(repo, config, checks, mut status)?; true } catch {
+        Unreadable { .. } => {
+            branches_from_git(path, checks, mut status)
+            false
+        },
+    }
+    if checks.stashes {
+        // A format `pkg/git` can't read may keep the stash log somewhere else, so `git` counts.
+        status.stashes = if in_process { count_stashes(git_dir) } else {
+            stashes_from_git(path) ?? count_stashes(git_dir)
+        }
     }
     try { read_worktree(path, repo, checks, global_ignore, mut status)? } catch {
         Unreadable { .. } => worktree_from_git(path, checks, mut status),
@@ -104,6 +112,11 @@ priv fn count_stashes(git_dir: str) -> u64 needs { std.sys.Fs } {
     let n: u64 = 0
     for b in log { if b == '\n' { n += 1 } }
     n
+}
+
+priv fn stashes_from_git(path: str) -> Option<u64> needs { std.sys.Process } {
+    let .Some(list) = git_output(path, ["stash", "list"]) else { return .None }
+    .Some(list.lines().len())
 }
 
 priv fn short_branch(target: str) -> str {

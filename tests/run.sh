@@ -52,6 +52,7 @@ mk ignme; git -C ignme config mgitstatus.ignore true
 for i in 1 2 3; do c shallowsrc s$i; done; (cd shallowsrc; g push -q); g clone -q --depth 1 file://$R/remotes/shallowsrc.git shallow; c shallow k
 g clone -q $R/remotes/clean.git unrelated; (cd unrelated; g checkout -q --orphan o2; g commit -qm orphan; g branch -qf main o2; g checkout -q main; g branch -D o2 >/dev/null; g branch -q -u origin/main)
 g init -q --object-format=sha256 sha256; (cd sha256; echo a>a; g add .; g commit -qm one)
+g init -q --ref-format=reftable reftable; (cd reftable; echo a>a.txt; g add .; g commit -qm one; echo x>>a.txt; g stash -q)
 mk after-link; ln -s ../clean after-link/a-link; mk after-link/z
 
 if "$bin" --no-depth -d 3 . >/dev/null 2>&1; then echo "fail: --no-depth was accepted together with -d"; exit 1; fi

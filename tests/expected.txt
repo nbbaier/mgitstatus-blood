@@ -25,6 +25,7 @@ packed (main): Needs push (main) Needs upstream (old)
 plain/deep/er/r5 (main): Needs upstream (main)
 plain/deep/r4 (main): Needs upstream (main)
 plain/r3 (main): Needs upstream (main)
+reftable (main): Needs upstream (main) 1 stashes
 reinclude (main): Untracked files
 sha256 (main): Needs upstream (main)
 shallow (main): Needs push (main)
