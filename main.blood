@@ -16,7 +16,7 @@ priv struct Args {
     @cli.Command(help: "Print one JSON object per repository") json: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
     @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
-    @cli.Command(default: "0", value_name: "SEC", help: "With -f, wait this long before each fetch") throttle: u64,
+    @cli.Command(default: "0", value_name: "SEC", help: "With -f, fetch one repository at a time and wait this long before each") throttle: u64,
     @cli.Command(help: "Leave out 'Needs push'") no_push: bool,
     @cli.Command(help: "Leave out 'Needs pull'") no_pull: bool,
     @cli.Command(help: "Leave out 'Needs upstream'") no_upstream: bool,
@@ -87,7 +87,9 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
 
     let global_ignore = if args.no_untracked { "" } else { find_global_ignore() }
     let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: !args.no_stream })
-    std.tasks.for_n_unordered(found.len(), std.num.max(std.tasks.Tasks.width(), 1)) { i =>
+    // A throttle is there to go easy on the remote, so those fetches run one at a time.
+    let width = if args.fetch && args.throttle > 0 { 1 } else { std.num.max(std.tasks.Tasks.width(), 1) }
+    std.tasks.for_n_unordered(found.len(), width) { i =>
         let path = found[i].path.clone()
         let text = ""
         if found[i].is_repo {
