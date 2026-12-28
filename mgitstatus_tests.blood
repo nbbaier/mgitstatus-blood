@@ -98,10 +98,34 @@ test "repositories after a symlink are still found" {
         // A link back to the top must not loop.
         std.sys.Fs.symlink(t.path(), t.join("c-up"))?
         let base = t.path().len() + 1
-        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited)? if f.is_repo]
+        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [])? if f.is_repo]
         assert repos == ["a", "b-link", "real", "z/deep"]
-        let near = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Within(1))? if f.is_repo]
+        let near = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Within(1), [])? if f.is_repo]
         assert near == ["a", "b-link", "real"]
-        assert find_dirs(t.path(), .Within(0))?.len() == 1
+        assert find_dirs(t.path(), .Within(0), [])?.len() == 1
+    }
+}
+
+test "exclude skips a directory and everything under it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mgs")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for d in ["a/.git", "ab/.git", "z/deep/.git", "keep/.git"] { std.sys.Fs.make_dir_all(t.join(d))? }
+        let base = t.path().len() + 1
+        let skipped = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["z"])? if f.is_repo]
+        assert skipped == ["a", "ab", "keep"]
+        let nested = find_dirs(t.path(), .Unlimited, ["z/deep"])?
+        let nested_repos = [f.path[base..f.path.len()].clone() for f in nested if f.is_repo]
+        assert nested_repos == ["a", "ab", "keep"]
+        assert nested.any({ f => std.path.relative(t.path(), f.path) == "z" })
+        assert !nested.any({ f => std.path.relative(t.path(), f.path) == "z/deep" })
+        let skip_a = t.join("a")?
+        let full = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [skip_a])? if f.is_repo]
+        assert full == ["ab", "keep", "z/deep"]
+        let several = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["a", "keep"])? if f.is_repo]
+        assert several == ["ab", "z/deep"]
+        assert find_dirs(t.path(), .Unlimited, [t.path()])?.is_empty()
+        let dotted = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["./z/"])? if f.is_repo]
+        assert dotted == ["a", "ab", "keep"]
     }
 }

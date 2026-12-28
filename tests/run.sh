@@ -56,6 +56,10 @@ g init -q --ref-format=reftable reftable; (cd reftable; echo a>a.txt; g add .; g
 mk after-link; ln -s ../clean after-link/a-link; mk after-link/z
 
 if "$bin" --no-depth -d 3 . >/dev/null 2>&1; then echo "fail: --no-depth was accepted together with -d"; exit 1; fi
+excluded=$("$bin" -d 0 -b --exclude nested-unt --exclude plain .)
+if printf '%s\n' "$excluded" | grep -q '^nested-unt'; then echo "fail: --exclude nested-unt still reported that tree"; exit 1; fi
+if printf '%s\n' "$excluded" | grep -q '^plain'; then echo "fail: --exclude plain still reported that tree"; exit 1; fi
+if ! printf '%s\n' "$excluded" | grep -q '^clean '; then echo "fail: --exclude dropped a repository that should remain"; exit 1; fi
 start=$(date +%s); "$bin" -d 0 -f --throttle 1 plain >/dev/null; took=$(( $(date +%s) - start ))
 if [ "$took" -lt 3 ]; then echo "fail: --throttle 1 took ${took}s for three repositories, so fetches overlapped"; exit 1; fi
 "$bin" -d 0 -b . | diff "$expected" - && echo "ok: every repository reports what it should"

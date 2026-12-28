@@ -2,7 +2,8 @@
 
 Shows uncommitted, untracked and unpushed work across many Git repositories. This is a
 [Blood](https://github.com/anomalyco/blood) rewrite of the Go
-[mgitstatus](https://github.com/nbbaier/mgitstatus), with the same flags and output.
+[mgitstatus](https://github.com/nbbaier/mgitstatus), with the same output and the same flags,
+plus `--exclude`.
 
 ```
 $ mgitstatus ~/Code
@@ -23,6 +24,12 @@ blood build -o ./mgitstatus
 
 To keep the Go version available while you try this one, put it on your `PATH` under another name,
 such as `mgs`. Run `mgitstatus --help` for the flags.
+
+<!-- CLI flags from main.blood Args -->
+
+`--exclude PATH` skips that directory and everything under it. Repeat the flag to skip more than
+one path. A relative `PATH` matches the path as scanned, and also the path under each scan root,
+so `mgitstatus ~/Code --exclude vendor` skips `~/Code/vendor`.
 
 ## How it works
 
@@ -49,6 +56,7 @@ It never writes to a repository, except when you ask it to fetch.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
+- `--exclude PATH` skips that directory and everything under it.
 
 ## Test
 
