@@ -1,0 +1,61 @@
+# mgitstatus in Blood
+
+Shows uncommitted, untracked and unpushed work across many Git repositories. This is a
+[Blood](https://github.com/anomalyco/blood) rewrite of the Go
+[mgitstatus](https://github.com/nbbaier/mgitstatus), with the same flags and output.
+
+```
+$ mgitstatus ~/Code
+/home/me/Code/project-a: ok
+/home/me/Code/project-b: Needs push (main) Uncommitted changes
+/home/me/Code/project-c: Needs pull (main) Untracked files
+/home/me/Code/project-d: 2 stashes
+```
+
+## Build
+
+Blood is pre-alpha, so `package.blood` pins version 0.0.26. `blood` offers to download it if you
+have another version. Building needs Clang 16+ or the Xcode Command Line Tools.
+
+```sh
+blood build -o ./mgitstatus
+```
+
+To keep the Go version available while you try this one, put it on your `PATH` under another name,
+such as `mgs`. Run `mgitstatus --help` for the flags.
+
+## How it works
+
+The Go version runs `git` many times for each repository. This one reads refs, commits, the index
+and ignore files itself, through Blood's `git` and `walk` packages. It runs `git`:
+
+- once at the start, to find your global ignore file
+- to fetch, with `-f`
+- to confirm that an edited file really changed, since clean filters such as git-crypt can make an
+  untouched file look edited
+- when a repository has submodules, config includes, or a format Blood's `git` package can't read
+
+It never writes to a repository, except when you ask it to fetch.
+
+## Differences from the Go version
+
+- Stashes are counted when you pass a relative directory or none. The Go version misses them.
+- Everything after a symlinked directory is still scanned. The Go version skips the rest of that
+  folder.
+- A repository reached through a symlink is shown under the link's path, once per target. Links
+  count toward `--depth`.
+- `-w` doesn't list the folders inside `.git`.
+- A directory that doesn't exist is an error, with exit status 1.
+- Branches are listed in name order.
+- Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
+- Flags may come after directories.
+
+## Test
+
+```sh
+blood check && blood lint && blood test
+tests/run.sh    # needs git and a built ./mgitstatus
+```
+
+`tests/run.sh` builds 42 small repositories, one for each situation, and compares the output with
+`tests/expected.txt`.

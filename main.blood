@@ -1,0 +1,115 @@
+/// Command line, worker pool and ordered printing.
+namespace mgitstatus
+
+priv const VERSION: str = "mgitstatus 0.1.0 (Blood)"
+
+/// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
+@derive(cli.Command)
+priv struct Args {
+    @cli.Command(short: "b", help: "Show the branch that is checked out") branch: bool,
+    @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
+    @cli.Command(short: "d", default: "2", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit)") depth: u64,
+    @cli.Command(short: "e", long: "no-ok", help: "Leave out repositories that are ok") no_ok: bool,
+    @cli.Command(short: "f", help: "Run 'git fetch' in each repository first (slow)") fetch: bool,
+    @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
+    @cli.Command(help: "Print one status per line") flatten: bool,
+    @cli.Command(help: "Print one JSON object per repository") json: bool,
+    @cli.Command(help: "Check only the named directories") no_depth: bool,
+    @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
+    @cli.Command(default: "0", value_name: "SEC", help: "With -f, wait this long before each fetch") throttle: u64,
+    @cli.Command(help: "Leave out 'Needs push'") no_push: bool,
+    @cli.Command(help: "Leave out 'Needs pull'") no_pull: bool,
+    @cli.Command(help: "Leave out 'Needs upstream'") no_upstream: bool,
+    @cli.Command(help: "Leave out 'Uncommitted changes'") no_uncommitted: bool,
+    @cli.Command(help: "Leave out 'Untracked files'") no_untracked: bool,
+    @cli.Command(help: "Leave out the number of stashes") no_stashes: bool,
+    @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: .)") dirs: Vec<str>,
+}
+
+/// Holds finished results until everything before them has been printed.
+priv struct Printer {
+    next: u64 = 0
+    waiting: Map<u64, str>
+    held: str = ""
+    stream: bool
+}
+
+priv fn Printer.add(mut p: Printer, index: u64, text: str) needs { std.sys.Stdio } {
+    p.waiting.insert(index, text.clone())
+    let ready = ""
+    while p.waiting.remove(p.next) is .Some(t) {
+        ready.push(t)
+        p.next += 1
+    }
+    if ready.is_empty() { return }
+    if p.stream { write(ready) } else { p.held.push(ready) }
+}
+
+/// A closed pipe (`mgitstatus | head`) is not worth an error.
+priv fn write(text: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(text) ?? false
+}
+
+/// The user's ignore file. `git` resolves config includes and the system file; without it, the
+/// usual locations are read directly.
+priv fn find_global_ignore() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = "/"
+    for a in ["config", "--type=path", "--get", "core.excludesFile"] { cmd.args.push(a.clone()) }
+    try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => walk.resolve_global_ignore_env() ?? "",
+    }
+}
+
+priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
+    let style = Style {
+        color: args.color || std.sys.Stdio.is_tty(1), flatten: args.flatten, json: args.json,
+        branch: args.branch, hide_ok: args.no_ok,
+    }
+    let checks = Checks {
+        fetch: args.fetch, push: !args.no_push, pull: !args.no_pull, upstream: !args.no_upstream,
+        uncommitted: !args.no_uncommitted, untracked: !args.no_untracked, stashes: !args.no_stashes,
+    }
+    let depth: Depth = if args.no_depth { .Within(0) } else if args.depth == 0 { .Unlimited } else { .Within(args.depth) }
+    let roots: Vec<str> = if args.dirs.is_empty() { ["."] } else { args.dirs.clone() }
+    let code = 0u8
+    let found: Vec<Found> = []
+    for root in roots {
+        let more = find_dirs(root, depth) catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("mgitstatus: $root: $kind")
+                code = 1
+                continue
+            }
+        }
+        for f in move more { found.push(f) }
+    }
+
+    let global_ignore = if args.no_untracked { "" } else { find_global_ignore() }
+    let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: !args.no_stream })
+    std.tasks.for_n_unordered(found.len(), std.num.max(std.tasks.Tasks.width(), 1)) { i =>
+        let path = found[i].path.clone()
+        let text = ""
+        if found[i].is_repo {
+            if args.fetch && args.throttle > 0 {
+                std.tasks.sleep(std.time.seconds(args.throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return }
+            }
+            text = format_outcome(path, check(path, checks, global_ignore), style)
+        } else if args.warn && path != "." {
+            text = format_not_a_repo(path, style)
+        }
+        printer.with { mut p => p.add(i, text) }
+    }
+    let done = std.sync.Mutex.into_inner(move printer)
+    write(done.held)
+    code
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.FsSys, UserSys, Owners.System } {
+        let args = cli.parse_versioned<Args>("mgitstatus", VERSION, std.os.args()) catch {
+            e => return cli.report(e)
+        }
+        run(args)
+    }
+}

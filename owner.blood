@@ -1,0 +1,25 @@
+/// Tells whether a path belongs to someone else, so a hostile repository is never read.
+namespace mgitstatus
+
+shareable extern service UserSys {
+    fn geteuid() -> u32 = "geteuid";
+}
+
+pub shareable service Owners {
+    /// Whether `path` is owned by a user other than the one running the program. A path that can't
+    /// be inspected answers `false`; the checks that follow report it.
+    fn is_foreign(path: str) -> bool;
+}
+
+pub layer Owners.System: Owners needs { std.sys.FsSys, UserSys } {
+    fn is_foreign(path: str) -> bool {
+        let st = std.sys.zero_stat()
+        let found = try { std.sys.FsSys.lstat(path, mut st)?; true } catch { std.os.Errno { .. } => false }
+        found && std.sys.stat_uid(st) != UserSys.geteuid()
+    }
+}
+
+/// Everything belongs to the current user.
+pub layer Owners.Mine: Owners {
+    fn is_foreign(_path: str) -> bool { false }
+}

@@ -1,0 +1,57 @@
+/// Finds the directories to check, in name order.
+namespace mgitstatus
+
+pub struct Found {
+    pub path: str
+    pub is_repo: bool
+}
+
+/// `Within(0)` is the named directory alone.
+@derive(Copy, Eq, Show)
+pub enum Depth {
+    Within(u64)
+    Unlimited
+}
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Lists `root` and the directories below it. Symlinked directories are followed, each target
+/// once, so a link back up the tree ends. `.git` itself is never entered.
+pub fn find_dirs(root: str, depth: Depth) -> Vec<Found> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))?.kind is .Dir) {
+        fail std.sys.io(std.sys.IoKind.NotDir, root)
+    }
+    let found: Vec<Found> = []
+    let followed: Set<str> = Set.new()
+    followed.insert(std.sys.Fs.resolve(root)?)
+    scan_dir(std.path.normalize(root), 0, depth, mut followed, mut found)
+    found
+}
+
+priv fn scan_dir(
+    path: str, level: u64, depth: Depth, mut followed: Set<str>, mut found: Vec<Found>,
+) needs { std.sys.Fs } {
+    found.push(Found { path: path.clone(), is_repo: is_dir(std.path.join(path, ".git")) })
+    if depth is .Within(max) && level >= max { return }
+    // An unreadable directory is still reported above, but has no children to offer.
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return }
+    for entry in entries {
+        if entry.name == ".git" { continue }
+        let child = std.path.normalize(std.path.join(path, entry.name))
+        let enter = match entry.kind {
+            .Dir => true,
+            .Symlink => is_dir(child) && first_visit(child, mut followed),
+            .File | .Other => false,
+        }
+        if enter { scan_dir(child, level + 1, depth, mut followed, mut found) }
+    }
+}
+
+priv fn first_visit(link: str, mut followed: Set<str>) -> bool needs { std.sys.Fs } {
+    let target = std.sys.Fs.resolve(link) catch { std.sys.IoError { .. } => return false }
+    followed.insert(move target)
+}

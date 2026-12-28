@@ -1,0 +1,54 @@
+/// Looks for a file Git neither tracks nor ignores, stopping at the first one.
+namespace mgitstatus
+
+priv const MAX_IGNORE_BYTES: u64 = 4_194_304
+
+priv fn load_rules(
+    path: str, base: str, tier: walk.Tier, mut rules: walk.Ignore,
+) needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_regular_bounded(path, MAX_IGNORE_BYTES) catch { std.sys.IoError { .. } => return }
+    rules.add_bytes_tiered(base, walk.BaseKind.UnderRoot, raw.view_of(), tier)
+}
+
+/// `global_ignore` is the path of the user's `core.excludesFile`, or `""`. `pkg/git`'s own status
+/// skips that file, and would list every `.DS_Store` as untracked.
+fn has_untracked(
+    repo: git.Repo, ix: git.index.Index, global_ignore: str,
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rules = walk.Ignore.empty()
+    if !global_ignore.is_empty() { load_rules(global_ignore, "", walk.Tier.Global, mut rules) }
+    load_rules(std.path.join(repo.common_dir, "info/exclude"), "", walk.Tier.Exclude, mut rules)
+    untracked_in(repo.root, "", ix, mut rules)?
+}
+
+priv fn untracked_in(
+    dir: str, rel_dir: str, ix: git.index.Index, mut rules: walk.Ignore,
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Git skips a folder it can't open, and so does this.
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return false }
+    let mark = rules.mark()
+    defer rules.rewind(mark)
+    if entries.any({ e => e.name == ".gitignore" && e.kind is .File }) {
+        load_rules(std.path.join(dir, ".gitignore"), rel_dir, walk.Tier.Gitignore, mut rules)
+    }
+    let folders: Vec<(str, str)> = []
+    for e in entries {
+        if e.name == ".git" { continue }
+        let rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
+        match e.kind {
+            .File | .Symlink => {
+                if ix.find(rel) is .None && !rules.ignored(rel, walk.EntryKind.File) { return true }
+            },
+            // A tracked folder that is also a file entry is a submodule, which has its own status.
+            .Dir => if ix.find(rel) is .None && !rules.ignored(rel, walk.EntryKind.Dir) { folders.push((e.name.clone(), rel)) },
+            .Other => {},
+        }
+    }
+    for folder in folders {
+        let (name, rel) = folder
+        let child = std.path.join(dir, name)
+        if !ix.has_dir_prefix(rel) && std.sys.Fs.exists(std.path.join(child, ".git/HEAD"))? { return true }
+        if untracked_in(child, rel, ix, mut rules)? { return true }
+    }
+    false
+}

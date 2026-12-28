@@ -1,0 +1,42 @@
+after-link (main): Needs upstream (main) Untracked files
+after-link/a-link (main): ok
+after-link/z (main): Needs upstream (main)
+ahead (main): Needs push (main)
+behind (main): Needs pull (main)
+brokengit: Uncommitted changes
+clean (main): ok
+conflict (main): Needs push (main) Needs upstream (o) Uncommitted changes
+crlf (main): Uncommitted changes
+deleted (main): Uncommitted changes
+detached (HEAD): ok
+dirty (main): Uncommitted changes
+diverged (main): Needs push (main) Needs pull (main)
+empty: Uncommitted changes
+globalign (main): ok
+gone (feat): Needs upstream (feat)
+ignored (main): ok
+intent (main): Uncommitted changes
+locked: Locked. Skipping.
+mode (main): Uncommitted changes
+multi (main): Needs push (feature/foo) Needs upstream (b-none)
+nested-unt (main): Untracked files
+nested-unt/inner (main): Needs upstream (main)
+packed (main): Needs push (main) Needs upstream (old)
+plain/deep/er/r5 (main): Needs upstream (main)
+plain/deep/r4 (main): Needs upstream (main)
+plain/r3 (main): Needs upstream (main)
+reinclude (main): Untracked files
+sha256 (main): Needs upstream (main)
+shallow (main): Needs push (main)
+shallowsrc (main): ok
+slash (main): Needs push (main) Needs upstream (a-b,a/c,a0)
+staged (main): Uncommitted changes
+stash (main): 2 stashes
+submod (main): ok
+submod-dirty (main): Uncommitted changes
+submod-unt (main): ok
+touched (main): ok
+unrelated (main): Needs push (main) Needs pull (main)
+untracked (main): Untracked files
+weird name (main): ok
+wt (main): Needs upstream (wtb)

@@ -1,0 +1,115 @@
+/// The parts of `.git/config` this program needs: upstreams, fetch rules and the ignore switch.
+namespace mgitstatus
+
+@derive(Eq, Show)
+pub struct Tracking {
+    pub remote: str = ""
+    pub merge: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Config {
+    /// `mgitstatus.ignore`
+    pub ignore: bool = false
+    /// Another file supplies settings too, so only `git` knows the full answer.
+    pub has_include: bool = false
+    /// By branch name.
+    pub tracking: Map<str, Tracking>
+    /// `remote.<name>.fetch` rules, by remote name.
+    pub fetch: Map<str, Vec<str>>
+}
+
+pub fn Config.empty() -> Config { Config { tracking: Map.new(), fetch: Map.new() } }
+
+/// `"feat"` out of `[branch "feat"]`, with `\"` and `\\` decoded.
+priv fn subsection(header: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    let open = std.bytes.find_byte(header, 0, header.len(), '"')
+    let i = open + 1
+    while i < header.len() && header[i] != '"' {
+        if header[i] == '\\' && i + 1 < header.len() { i += 1 }
+        out.push_byte(header[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn is_true(value: str) -> bool {
+    let v = std.text.lower(value)
+    if v == "true" || v == "yes" || v == "on" { return true }
+    (std.num.parse_i64(v) ?? 0) != 0
+}
+
+pub fn parse_config(data: [u8]) -> Config fails { std.Malformed } {
+    let config = Config.empty()
+    let section = ""
+    let name = ""
+    let at: u64 = 0
+    let raw: Vec<u8> = []
+    while true {
+        let start = at
+        let .Some(item) = git.config.next_item(data, mut at)? else { break }
+        let key = ""
+        let value = ""
+        match item {
+            .Section(s) => {
+                section = std.text.lower(std.text.from_utf8_lossy(data[s.from..s.to]))
+                name = if s.has_subsection { subsection(data[s.from..at]) } else { "" }
+                if section == "include" || section == "includeif" { config.has_include = true }
+                continue
+            },
+            .BareKey { from, to } => {
+                key = std.text.lower(std.text.from_utf8_lossy(data[from..to]))
+                value = "true"
+            },
+            .Key { from, to } => {
+                key = std.text.lower(std.text.from_utf8_lossy(data[from..to]))
+                git.config.scan_value_into(data, mut at, mut raw)?
+                value = std.text.from_utf8_lossy(raw.view_of())
+            },
+        }
+        if at == start { break }
+        if section == "mgitstatus" && key == "ignore" {
+            config.ignore = is_true(value)
+        } else if section == "branch" && (key == "remote" || key == "merge") {
+            let t = config.tracking.get_cloned(name) ?? Tracking {}
+            if key == "remote" { t.remote = move value } else if t.merge.is_empty() { t.merge = move value }
+            config.tracking.insert(name.clone(), move t)
+        } else if section == "remote" && key == "fetch" {
+            let rules = config.fetch.get_cloned(name) ?? []
+            rules.push(move value)
+            config.fetch.insert(name.clone(), move rules)
+        }
+    }
+    config
+}
+
+/// Where fetch rule `rule` (`+refs/heads/*:refs/remotes/origin/*`) stores `source`.
+pub fn map_ref(rule: str, source: str) -> Option<str> {
+    let body = if rule.starts_with("+") { rule[1..rule.len()].clone() } else { rule.clone() }
+    if body.starts_with("^") { return .None }
+    let colon = body.find(":") catch { NotFound { .. } => return .None }
+    let from = body[0..colon].clone()
+    let to = body[colon + 1..body.len()].clone()
+    let star = from.find("*") catch {
+        NotFound { .. } => return if from == source && !to.is_empty() { .Some(to) } else { .None }
+    }
+    let head = from[0..star].clone()
+    let tail = from[star + 1..from.len()].clone()
+    if source.len() < head.len() + tail.len() || !source.starts_with(head) || !source.ends_with(tail) {
+        return .None
+    }
+    .Some(to.replace("*", source[head.len()..source.len() - tail.len()]))
+}
+
+/// The local ref that holds `branch`'s upstream, or `.None` when none is set.
+pub fn Config.upstream_ref(c: Config, branch: str) -> Option<str> {
+    let .Some(t) = c.tracking.get_cloned(branch) else { return .None }
+    if t.remote.is_empty() || t.merge.is_empty() { return .None }
+    if t.remote == "." { return .Some(t.merge) }
+    let .Some(rules) = c.fetch.get_cloned(t.remote) else { return .None }
+    for rule in rules {
+        if map_ref(rule, t.merge) is .Some(target) { return .Some(target) }
+    }
+    .None
+}

@@ -1,0 +1,107 @@
+namespace mgitstatus
+
+priv fn tracking_config() -> Config fails { std.Malformed } {
+    parse_config("""
+        [core]
+            bare = false
+        [remote "origin"]
+            url = https://example.com/a.git
+            fetch = +refs/heads/*:refs/remotes/origin/*
+        [branch "main"]
+            remote = origin
+            merge = refs/heads/main
+        [branch "local"]
+            remote = .
+            merge = refs/heads/main
+        [Branch "odd\\"name"]
+            Remote = origin
+            MERGE = refs/heads/odd
+        [branch "no-merge"]
+            remote = origin
+        """)?
+}
+
+test "upstreams follow the fetch rules" {
+    let c = tracking_config()?
+    assert c.upstream_ref("main") == .Some("refs/remotes/origin/main")
+    assert c.upstream_ref("local") == .Some("refs/heads/main")
+    assert c.upstream_ref("odd\"name") == .Some("refs/remotes/origin/odd")
+    assert c.upstream_ref("no-merge") == .None
+    assert c.upstream_ref("unknown") == .None
+}
+
+test "fetch rules map one ref" {
+    assert map_ref("refs/heads/main:refs/remotes/o/main", "refs/heads/main") == .Some("refs/remotes/o/main")
+    assert map_ref("refs/heads/main:refs/remotes/o/main", "refs/heads/dev") == .None
+    assert map_ref("+refs/heads/*:refs/remotes/o/*", "refs/heads/a/b") == .Some("refs/remotes/o/a/b")
+    assert map_ref("^refs/heads/*", "refs/heads/a") == .None
+}
+
+test "the ignore switch takes every spelling of true" {
+    for value in ["= true", "= YES", "= on", "= 1", ""] {
+        assert parse_config("[mgitstatus]\n\tignore $value\n")?.ignore
+    }
+    for value in ["= false", "= 0", "= no"] {
+        assert !parse_config("[mgitstatus]\n\tignore $value\n")?.ignore
+    }
+}
+
+test "includes are noticed" {
+    assert parse_config("[include]\n\tpath = other\n")?.has_include
+    assert !tracking_config()?.has_include
+}
+
+test "branch lists from git" {
+    let s = Status.empty()
+    let text = "even\0refs/remotes/o/even\0\nboth\0refs/remotes/o/both\0[ahead 1, behind 2]\nold\0refs/remotes/o/old\0[gone]\nnew\0\0\n"
+    parse_branch_list(text, Checks {}, mut s)
+    assert s.needs_push == ["both"]
+    assert s.needs_pull == ["both"]
+    assert s.needs_upstream == ["old", "new"]
+}
+
+test "porcelain status" {
+    let a = parse_changes("?? new.txt\n")
+    assert a.untracked && !a.uncommitted
+    let b = parse_changes(" M a.txt\n")
+    assert !b.untracked && b.uncommitted
+    let c = parse_changes("")
+    assert !c.untracked && !c.uncommitted
+}
+
+priv fn busy() -> Outcome {
+    .Checked(Status { branch: "main", needs_push: ["main", "dev"], stashes: 2, untracked: true, ..Status.empty() })
+}
+
+test "text output" {
+    assert format_outcome("a", .Checked(Status.empty()), Style {}) == "a: ok\n"
+    assert format_outcome("a", .Checked(Status.empty()), Style { hide_ok: true }) == ""
+    assert format_outcome("a", .Hidden, Style {}) == ""
+    assert format_outcome("a", .Skipped(.Locked), Style {}) == "a: Locked. Skipping.\n"
+    assert format_outcome("a", busy(), Style { branch: true }) == "a (main): Needs push (main,dev) Untracked files 2 stashes\n"
+    assert format_outcome("a", busy(), Style { flatten: true }) == "a: Needs push (main,dev)\na: Untracked files\na: 2 stashes\n"
+    assert format_outcome("a", .Checked(Status.empty()), Style { color: true }) == "a: \x1b[1;32mok\x1b[0;10m\n"
+}
+
+test "json output matches the Go version" {
+    assert format_outcome("a", busy(), Style { json: true })
+        == "{\"branch\":\"main\",\"needs_pull\":[],\"needs_push\":[\"main\",\"dev\"],\"needs_upstream\":[],\"ok\":false,\"path\":\"a\",\"stashes\":2,\"uncommitted\":false,\"untracked\":true}\n"
+    assert format_outcome("a", .Skipped(.UnsafeOwner), Style { json: true }) == "{\"error\":\"unsafe_ownership\",\"path\":\"a\"}\n"
+}
+
+test "repositories after a symlink are still found" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mgs")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for d in ["a/.git", "z/deep/.git", "real/.git"] { std.sys.Fs.make_dir_all(t.join(d))? }
+        std.sys.Fs.symlink(t.join("real"), t.join("b-link"))?
+        // A link back to the top must not loop.
+        std.sys.Fs.symlink(t.path(), t.join("c-up"))?
+        let base = t.path().len() + 1
+        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited)? if f.is_repo]
+        assert repos == ["a", "b-link", "real", "z/deep"]
+        let near = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Within(1))? if f.is_repo]
+        assert near == ["a", "b-link", "real"]
+        assert find_dirs(t.path(), .Within(0))?.len() == 1
+    }
+}

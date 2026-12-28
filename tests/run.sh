@@ -1,0 +1,57 @@
+#!/bin/sh
+# Builds one repository per situation, runs ./mgitstatus on them and compares the output.
+# Usage: tests/run.sh [path to mgitstatus]
+set -eu
+cd "$(dirname "$0")/.."
+bin=$(cd "$(dirname "${1:-./mgitstatus}")" && pwd)/$(basename "${1:-./mgitstatus}")
+expected=$PWD/tests/expected.txt
+R=$(mktemp -d)
+trap 'rm -rf "$R"' EXIT
+export HOME="$R/home" GIT_CONFIG_NOSYSTEM=1
+unset XDG_CONFIG_HOME || true
+mkdir -p "$HOME"
+printf "[core]\n\texcludesFile = ~/.gitignore_global\n" > "$HOME/.gitconfig"
+printf ".DS_Store\n.idea/\n" > "$HOME/.gitignore_global"
+
+mkdir -p "$R/w" "$R/remotes"; cd "$R/w"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+g(){ git -c init.defaultBranch=main -c protocol.file.allow=always "$@"; }
+mk(){ g init -q "$1"; (cd "$1"; echo a>a.txt; mkdir -p src; echo b>src/b.txt; g add .; g commit -qm one); }
+up(){ g init -q --bare "$R/remotes/$1.git"; (cd "$1"; g remote add origin "$R/remotes/$1.git"; g push -qu origin main); }
+c(){ (cd "$1"; echo "change $2" >> $2; g add $2; g commit -qm "c $2"); }
+for n in clean ahead behind diverged gone multi packed stash dirty staged deleted untracked nested-unt ignored globalign reinclude mode touched conflict detached intent slash crlf submod wt weird\ name shallowsrc; do mk "$n"; up "$n"; done
+c ahead x
+c behind x; (cd behind; g push -q; g reset -q --hard HEAD~1)
+c diverged x; (cd diverged; g push -q; g reset -q --hard HEAD~1); c diverged y
+(cd gone; g checkout -qb feat; g push -qu origin feat; g update-ref -d refs/remotes/origin/feat)
+(cd multi; g branch b-none; g checkout -qb feature/foo; echo one>f; g add f; g commit -qm f; g push -qu origin feature/foo; echo two>>f; g commit -qam f2; g checkout -q main; g branch loc; g branch -q --set-upstream-to=main loc)
+c packed z; (cd packed; g branch old; g pack-refs --all; g gc -q)
+(cd stash; echo x>>a.txt; g stash -q; echo y>>a.txt; g stash -q)
+echo x >> dirty/a.txt
+(cd staged; echo x>>a.txt; g add a.txt)
+rm deleted/src/b.txt
+echo n > untracked/new.txt; mkdir untracked/emptydir
+mk nested-unt/inner
+(cd ignored; echo '*.log
+build/' > .gitignore; g add .; g commit -qm ig; g push -q; echo l>x.log; mkdir build; echo o>build/o)
+echo ds > globalign/.DS_Store; echo ds > globalign/src/.DS_Store; mkdir globalign/.idea; echo q>globalign/.idea/w.xml
+(cd reinclude; echo '!.DS_Store'>.gitignore; g add .; g commit -qm ig; g push -q; echo ds>.DS_Store)
+chmod +x mode/a.txt
+sleep 1.1; touch touched/a.txt; echo a > touched/a.txt
+(cd conflict; g checkout -qb o; echo o>a.txt; g commit -qam o; g checkout -q main; echo m>a.txt; g commit -qam m; g merge o >/dev/null 2>&1 || true)
+(cd detached; g checkout -q --detach)
+(cd intent; echo i>i; g add -N i)
+c slash q; (cd slash; g branch a-b; g branch a/c; g branch a0)
+(cd crlf; echo '* text=auto'>.gitattributes; g add .; g commit -qm at; g push -q; sleep 1.1; printf 'a\r\n'>a.txt)
+(cd submod; g submodule --quiet add $R/remotes/clean.git sub; g commit -qm sub; g push -q); cp -a submod submod-dirty; echo x>>submod-dirty/sub/a.txt; cp -a submod submod-unt; echo x>submod-unt/sub/new
+(cd wt; g worktree add -q ../wt-linked -b wtb)
+g init -q empty; mkdir -p brokengit/.git plain/deep/er; mk plain/r3; mk plain/deep/r4; mk plain/deep/er/r5; echo f > file.txt
+mk locked; touch locked/.git/index.lock
+mk ignme; git -C ignme config mgitstatus.ignore true
+
+for i in 1 2 3; do c shallowsrc s$i; done; (cd shallowsrc; g push -q); g clone -q --depth 1 file://$R/remotes/shallowsrc.git shallow; c shallow k
+g clone -q $R/remotes/clean.git unrelated; (cd unrelated; g checkout -q --orphan o2; g commit -qm orphan; g branch -qf main o2; g checkout -q main; g branch -D o2 >/dev/null; g branch -q -u origin/main)
+g init -q --object-format=sha256 sha256; (cd sha256; echo a>a; g add .; g commit -qm one)
+mk after-link; ln -s ../clean after-link/a-link; mk after-link/z
+
+"$bin" -d 0 -b . | diff "$expected" - && echo "ok: every repository reports what it should"

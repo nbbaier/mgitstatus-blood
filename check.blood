@@ -1,0 +1,256 @@
+/// Checks one repository. Everything is read in process through `pkg/git`; a repository it can't
+/// read (reftable refs, a split index, config includes) is handed to the `git` command instead.
+namespace mgitstatus
+
+@derive(Eq, Show, Copy)
+pub enum Problem { Locked, UnsafeOwner }
+
+@derive(Eq, Show)
+pub struct Status {
+    pub branch: str = ""
+    pub needs_push: Vec<str>
+    pub needs_pull: Vec<str>
+    pub needs_upstream: Vec<str>
+    pub uncommitted: bool = false
+    pub untracked: bool = false
+    pub stashes: u64 = 0
+}
+
+pub fn Status.empty() -> Status { Status { needs_push: [], needs_pull: [], needs_upstream: [] } }
+
+pub fn Status.ok(s: Status) -> bool {
+    s.needs_push.is_empty() && s.needs_pull.is_empty() && s.needs_upstream.is_empty()
+        && !s.uncommitted && !s.untracked && s.stashes == 0
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Checked(Status)
+    Skipped(Problem)
+    /// `mgitstatus.ignore` is set.
+    Hidden
+}
+
+/// Which checks to run.
+@derive(Copy)
+pub struct Checks {
+    pub fetch: bool = false
+    pub push: bool = true
+    pub pull: bool = true
+    pub upstream: bool = true
+    pub uncommitted: bool = true
+    pub untracked: bool = true
+    pub stashes: bool = true
+}
+
+/// `pkg/git` can't answer for this repository.
+@derive(Copy)
+priv struct Unreadable {}
+
+/// Runs `git` on `path` and returns its output, or `.None` if it failed or isn't installed.
+fn git_output(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for a in ["--no-optional-locks", "--git-dir=${std.path.join(path, ".git")}", "--work-tree=$path"] { cmd.args.push(a.clone()) }
+    for a in args { cmd.args.push(a.clone()) }
+    try { .Some(std.sys.Process.run(cmd)?.stdout) } catch {
+        std.sys.IoError { .. } => .None,
+        std.sys.Nonzero { .. } => .None,
+    }
+}
+
+fn read_config(git_dir: str) -> Option<Config> needs { std.sys.Fs } {
+    try { .Some(parse_config(std.sys.Fs.read(std.path.join(git_dir, "config"))?.view_of())?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+pub fn check(
+    path: str, checks: Checks, global_ignore: str,
+) -> Outcome needs { std.sys.Fs, std.sys.Process, Owners } {
+    let git_dir = std.path.join(path, ".git")
+    let config = read_config(git_dir)
+    if config is .Some(c) && c.ignore { return .Hidden }
+    if Owners.is_foreign(git_dir) { return .Skipped(.UnsafeOwner) }
+    if (std.sys.Fs.exists(std.path.join(git_dir, "index.lock")) ?? false) { return .Skipped(.Locked) }
+    if checks.fetch { let _ = git_output(path, ["fetch", "-q"]) }
+
+    let status = Status.empty()
+    if checks.stashes { status.stashes = count_stashes(git_dir) }
+    let repo = (try open_exactly(path, git_dir)).ok()
+    try { read_branches(repo, config, checks, mut status)? } catch {
+        Unreadable { .. } => branches_from_git(path, checks, mut status),
+    }
+    try { read_worktree(path, repo, checks, global_ignore, mut status)? } catch {
+        Unreadable { .. } => worktree_from_git(path, checks, mut status),
+    }
+    .Checked(status)
+}
+
+/// Opens the repository at `path`. `git.open` also searches the parents, so a damaged `.git`
+/// could otherwise answer for the repository around it.
+priv fn open_exactly(path: str, git_dir: str) -> git.Repo needs { std.sys.Fs } fails { Unreadable } {
+    let repo = try {
+        let opened = git.open(path)?
+        if opened.bare || opened.git_dir != std.sys.Fs.resolve(git_dir)? { fail Unreadable {} }
+        opened
+    } catch { _ => fail Unreadable {} }
+    repo
+}
+
+/// Every `git stash` adds a line to this log, and dropping one removes it.
+priv fn count_stashes(git_dir: str) -> u64 needs { std.sys.Fs } {
+    let log = std.sys.Fs.read(std.path.join(git_dir, "logs/refs/stash")) catch { std.sys.IoError { .. } => return 0 }
+    let n: u64 = 0
+    for b in log { if b == '\n' { n += 1 } }
+    n
+}
+
+priv fn short_branch(target: str) -> str {
+    if target.starts_with("refs/heads/") { target["refs/heads/".len()..target.len()].clone() } else { target.clone() }
+}
+
+priv fn note_branch(name: str, ahead: bool, behind: bool, checks: Checks, mut status: Status) {
+    if ahead && checks.push { status.needs_push.push(name.clone()) }
+    if behind && checks.pull { status.needs_pull.push(name.clone()) }
+}
+
+priv fn read_branches(
+    repo: Option<git.Repo>, config: Option<Config>, checks: Checks, mut status: Status,
+) needs { std.sys.Fs } fails { Unreadable } {
+    let .Some(r) = repo else { fail Unreadable {} }
+    let .Some(c) = config else { fail Unreadable {} }
+    if c.has_include { fail Unreadable {} }
+    // Kept apart from `status`, so a failure half way leaves nothing behind for the fallback.
+    let found = Status.empty()
+    try { compare_branches(r, c, checks, mut found)? } catch { _ => fail Unreadable {} }
+    status.branch = move found.branch
+    status.needs_push = move found.needs_push
+    status.needs_pull = move found.needs_pull
+    status.needs_upstream = move found.needs_upstream
+}
+
+priv fn compare_branches(
+    repo: git.Repo, config: Config, checks: Checks, mut found: Status,
+) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let has_commit = git.refs.resolve_head(repo)? is .Some(_)
+    found.branch = match git.refs.read_head(repo)?.target {
+        .Symbolic(target) => if has_commit { short_branch(target) } else { "" },
+        .Direct(_) => "HEAD",
+    }
+    let branches = git.refs.list_branches(repo)?
+    let moved: Vec<(str, git.Oid, git.Oid)> = []
+    for b in branches {
+        let name = short_branch(b.name)
+        let upstream: Option<git.Oid> = match config.upstream_ref(name) {
+            .Some(target) => try { .Some(git.refs.resolve_ref(repo, target)?) } catch {
+                // The upstream was deleted and pruned.
+                git.Error.RefNotFound => .None,
+                _ => ?,
+            },
+            .None => .None,
+        }
+        let .Some(theirs) = upstream else {
+            if checks.upstream { found.needs_upstream.push(name) }
+            continue
+        }
+        let ours = git.refs.resolve_ref(repo, b.name)?
+        if ours != theirs && (checks.push || checks.pull) { moved.push((name, ours, theirs)) }
+    }
+    if moved.is_empty() { return }
+    let store = git.object.Store.open(repo)?
+    for m in moved {
+        let (name, ours, theirs) = m
+        let bases = git.rev.merge_bases(mut store, ours, theirs)?
+        note_branch(name, !bases.contains(ours), !bases.contains(theirs), checks, mut found)
+    }
+}
+
+/// `git for-each-ref` output, one `name NUL upstream NUL track` line per branch.
+pub fn parse_branch_list(text: str, checks: Checks, mut status: Status) {
+    for line in text.lines() {
+        let f = line.split("\0")
+        if f.len() != 3 { continue }
+        if f[1].is_empty() || f[2] == "[gone]" {
+            if checks.upstream { status.needs_upstream.push(f[0].clone()) }
+        } else {
+            note_branch(f[0], f[2].contains("ahead "), f[2].contains("behind "), checks, mut status)
+        }
+    }
+}
+
+priv fn branches_from_git(path: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
+    status.branch = (git_output(path, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "").trim()
+    let format = "--format=%(refname:lstrip=2)%00%(upstream)%00%(upstream:track)"
+    parse_branch_list(git_output(path, ["for-each-ref", format, "refs/heads"]) ?? "", checks, mut status)
+}
+
+priv fn read_worktree(
+    path: str, repo: Option<git.Repo>, checks: Checks, global_ignore: str, mut status: Status,
+) needs { std.sys.Fs, std.sys.Process } fails { Unreadable } {
+    if !checks.uncommitted && !checks.untracked { return }
+    let .Some(r) = repo else { fail Unreadable {} }
+    let edits: Edits = .None
+    let untracked = false
+    try {
+        let ix = git.index.read_with(r.git_dir, git.index.Options.all_with_oids())?
+        // Whether a submodule changed depends on the submodule's own state.
+        if ix.has_gitlinks() { fail Unreadable {} }
+        if checks.uncommitted { edits = find_edits(r, ix)? }
+        if checks.untracked { untracked = has_untracked(r, ix, global_ignore)? }
+    } catch { _ => fail Unreadable {} }
+    status.untracked = untracked
+    status.uncommitted = match edits {
+        .None => false,
+        .Certain => true,
+        // Clean filters such as git-crypt can make an untouched file look edited, so `git` decides.
+        .Likely => match git_status(path, "no") {
+            .Some(text) => parse_changes(text).uncommitted,
+            .None => true,
+        },
+    }
+}
+
+/// How sure the in-process comparison is that something is uncommitted.
+@derive(Copy)
+priv enum Edits { None, Likely, Certain }
+
+priv fn find_edits(repo: git.Repo, ix: git.index.Index) -> Edits needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if ix.has_conflicts() || ix.has_intent_to_add() { return .Certain }
+    // Like the Go version, a repository without a first commit counts as uncommitted.
+    let .Some(head) = git.refs.resolve_head(repo)? else { return .Certain }
+    let store = git.object.Store.open(repo)?
+    let tree = store.peel_to_tree(head)?
+    let options = git.diff.TreeDiffOptions.default()
+    if !git.diff.diff_tree_to_index(mut store, .Some(tree), ix, options)?.is_empty() { return .Certain }
+    let edited = git.diff.diff_index_to_worktree(repo, ix, options)?
+    if edited.is_empty() { return .None }
+    if edited.any({ d => !(d.kind is .Modified) }) { .Certain } else { .Likely }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Changes { pub uncommitted: bool, pub untracked: bool }
+
+/// Reads `git status --porcelain` output.
+pub fn parse_changes(text: str) -> Changes {
+    let changes = Changes { uncommitted: false, untracked: false }
+    for line in text.lines() {
+        if line.starts_with("??") { changes.untracked = true }
+        else if !line.is_empty() { changes.uncommitted = true }
+    }
+    changes
+}
+
+priv fn git_status(path: str, untracked: str) -> Option<str> needs { std.sys.Process } {
+    git_output(path, ["status", "--porcelain", "--ignore-submodules=untracked", "--untracked-files=$untracked"])
+}
+
+priv fn worktree_from_git(path: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
+    // A repository even `git` can't read is reported, not passed over as clean.
+    let changes = match git_status(path, if checks.untracked { "normal" } else { "no" }) {
+        .Some(text) => parse_changes(text),
+        .None => Changes { uncommitted: true, untracked: false },
+    }
+    status.uncommitted = checks.uncommitted && changes.uncommitted
+    status.untracked = checks.untracked && changes.untracked
+}
