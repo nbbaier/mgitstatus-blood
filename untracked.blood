@@ -7,17 +7,17 @@ priv fn load_rules(
     path: str, base: str, tier: walk.Tier, mut rules: walk.Ignore,
 ) needs { std.sys.Fs } {
     let raw = std.sys.Fs.read_regular_bounded(path, MAX_IGNORE_BYTES) catch { std.sys.IoError { .. } => return }
-    rules.add_bytes_tiered(base, walk.BaseKind.UnderRoot, raw.view_of(), tier)
+    rules.add_bytes_tiered(base, .UnderRoot, raw.view_of(), tier)
 }
 
 /// `global_ignore` is the path of the user's `core.excludesFile`, or `""`. `pkg/git`'s own status
 /// skips that file, and would list every `.DS_Store` as untracked.
-fn has_untracked(
+priv fn has_untracked(
     repo: git.Repo, ix: git.index.Index, global_ignore: str,
 ) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let rules = walk.Ignore.empty()
-    if !global_ignore.is_empty() { load_rules(global_ignore, "", walk.Tier.Global, mut rules) }
-    load_rules(std.path.join(repo.common_dir, "info/exclude"), "", walk.Tier.Exclude, mut rules)
+    if !global_ignore.is_empty() { load_rules(global_ignore, "", .Global, mut rules) }
+    load_rules(std.path.join(repo.common_dir, "info/exclude"), "", .Exclude, mut rules)
     untracked_in(repo.root, "", ix, mut rules)?
 }
 
@@ -29,7 +29,7 @@ priv fn untracked_in(
     let mark = rules.mark()
     defer rules.rewind(mark)
     if entries.any({ e => e.name == ".gitignore" && e.kind is .File }) {
-        load_rules(std.path.join(dir, ".gitignore"), rel_dir, walk.Tier.Gitignore, mut rules)
+        load_rules(std.path.join(dir, ".gitignore"), rel_dir, .Gitignore, mut rules)
     }
     let folders: Vec<(str, str)> = []
     for e in entries {
@@ -37,10 +37,10 @@ priv fn untracked_in(
         let rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
         match e.kind {
             .File | .Symlink => {
-                if ix.find(rel) is .None && !rules.ignored(rel, walk.EntryKind.File) { return true }
+                if ix.find(rel) is .None && !rules.ignored(rel, .File) { return true }
             },
             // A tracked folder that is also a file entry is a submodule, which has its own status.
-            .Dir => if ix.find(rel) is .None && !rules.ignored(rel, walk.EntryKind.Dir) { folders.push((e.name.clone(), rel)) },
+            .Dir => if ix.find(rel) is .None && !rules.ignored(rel, .Dir) { folders.push((e.name.clone(), rel)) },
             .Other => {},
         }
     }

@@ -1,7 +1,7 @@
 /// Tells whether a path belongs to someone else, so a hostile repository is never read.
 namespace mgitstatus
 
-shareable extern service UserSys {
+priv shareable extern service UserSys {
     fn geteuid() -> u32 = "geteuid";
 }
 

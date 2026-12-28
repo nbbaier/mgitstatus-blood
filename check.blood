@@ -48,7 +48,7 @@ pub struct Checks {
 priv struct Unreadable {}
 
 /// Runs `git` on `path` and returns its output, or `.None` if it failed or isn't installed.
-fn git_output(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+priv fn git_output(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     for a in ["--no-optional-locks", "--git-dir=${std.path.join(path, ".git")}", "--work-tree=$path"] { cmd.args.push(a.clone()) }
     for a in args { cmd.args.push(a.clone()) }
@@ -58,7 +58,7 @@ fn git_output(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process 
     }
 }
 
-fn read_config(git_dir: str) -> Option<Config> needs { std.sys.Fs } {
+priv fn read_config(git_dir: str) -> Option<Config> needs { std.sys.Fs } {
     try { .Some(parse_config(std.sys.Fs.read(std.path.join(git_dir, "config"))?.view_of())?) } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
