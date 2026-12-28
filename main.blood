@@ -14,7 +14,7 @@ priv struct Args {
     @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
     @cli.Command(help: "Print one status per line") flatten: bool,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
-    @cli.Command(help: "Check only the named directories") no_depth: bool,
+    @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
     @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
     @cli.Command(default: "0", value_name: "SEC", help: "With -f, wait this long before each fetch") throttle: u64,
     @cli.Command(help: "Leave out 'Needs push'") no_push: bool,

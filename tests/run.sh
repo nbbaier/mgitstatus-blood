@@ -54,4 +54,5 @@ g clone -q $R/remotes/clean.git unrelated; (cd unrelated; g checkout -q --orphan
 g init -q --object-format=sha256 sha256; (cd sha256; echo a>a; g add .; g commit -qm one)
 mk after-link; ln -s ../clean after-link/a-link; mk after-link/z
 
+if "$bin" --no-depth -d 3 . >/dev/null 2>&1; then echo "fail: --no-depth was accepted together with -d"; exit 1; fi
 "$bin" -d 0 -b . | diff "$expected" - && echo "ok: every repository reports what it should"
