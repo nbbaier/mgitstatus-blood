@@ -150,10 +150,7 @@ priv fn count_unentered(
             .Symlink => is_dir(child) && first_visit(child, mut followed),
             .File | .Other => false,
         }
-        if enter {
-            unentered += 1
-            count_unentered(child, root, skip, mut followed, mut unentered)
-        }
+        if enter { unentered += 1 }
     }
 }
 
