@@ -57,6 +57,8 @@ It never writes to a repository, except when you ask it to fetch.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
 - `--exclude PATH` skips that directory and everything under it.
+- Linked worktrees and submodule checkouts are reported. Their `.git` is a file, so the Go
+  version skips them.
 
 ## Test
 
@@ -65,5 +67,5 @@ blood check && blood lint && blood test
 tests/run.sh    # needs git and a built ./mgitstatus
 ```
 
-`tests/run.sh` builds 43 small repositories, one for each situation, and compares the output with
-`tests/expected.txt`.
+`tests/run.sh` builds a small repository for each situation, including a linked worktree, and
+compares the output with `tests/expected.txt`.

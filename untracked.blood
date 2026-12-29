@@ -47,8 +47,16 @@ priv fn untracked_in(
     for folder in folders {
         let (name, rel) = folder
         let child = std.path.join(dir, name)
-        if !ix.has_dir_prefix(rel) && std.sys.Fs.exists(std.path.join(child, ".git/HEAD"))? { return true }
+        if !ix.has_dir_prefix(rel) && nested_repo(child) { return true }
         if untracked_in(child, rel, ix, mut rules)? { return true }
     }
     false
+}
+
+priv fn nested_repo(path: str) -> bool needs { std.sys.Fs } {
+    if std.sys.Fs.exists(std.path.join(path, ".git/HEAD")) catch { std.sys.IoError { .. } => false } { return true }
+    let text = std.sys.Fs.read_text(std.path.join(path, ".git")) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return false,
+    }
+    text.starts_with("gitdir: ")
 }

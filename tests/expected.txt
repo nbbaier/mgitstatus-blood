@@ -34,10 +34,14 @@ slash (main): Needs push (main) Needs upstream (a-b,a/c,a0)
 staged (main): Uncommitted changes
 stash (main): 2 stashes
 submod (main): ok
+submod/sub (main): ok
 submod-dirty (main): Uncommitted changes
+submod-dirty/sub (main): Uncommitted changes
 submod-unt (main): ok
+submod-unt/sub (main): Untracked files
 touched (main): ok
 unrelated (main): Needs push (main) Needs pull (main)
 untracked (main): Untracked files
 weird name (main): ok
 wt (main): Needs upstream (wtb)
+wt-linked (wtb): Needs upstream (wtb) Uncommitted changes

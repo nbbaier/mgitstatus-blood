@@ -47,10 +47,15 @@ pub struct Checks {
 @derive(Copy)
 priv struct Unreadable {}
 
+priv struct Loc {
+    git_dir: str
+    common_dir: str
+}
+
 /// Runs `git` on `path` and returns its output, or `.None` if it failed or isn't installed.
-priv fn git_output(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+priv fn git_output(path: str, git_dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("git")
-    for a in ["--no-optional-locks", "--git-dir=${std.path.join(path, ".git")}", "--work-tree=$path"] { cmd.args.push(a.clone()) }
+    for a in ["--no-optional-locks", "--git-dir=$git_dir", "--work-tree=$path"] { cmd.args.push(a.clone()) }
     for a in args { cmd.args.push(a.clone()) }
     try { .Some(std.sys.Process.run(cmd)?.stdout) } catch {
         std.sys.IoError { .. } => .None,
@@ -58,49 +63,85 @@ priv fn git_output(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Pro
     }
 }
 
-priv fn read_config(git_dir: str) -> Option<Config> needs { std.sys.Fs } {
-    try { .Some(parse_config(std.sys.Fs.read(std.path.join(git_dir, "config"))?.view_of())?) } catch {
+priv fn read_config(common_dir: str) -> Option<Config> needs { std.sys.Fs } {
+    try { .Some(parse_config(std.sys.Fs.read(std.path.join(common_dir, "config"))?.view_of())?) } catch {
         std.sys.IoError { .. } => .None,
         std.Malformed { .. } => .None,
+    }
+}
+
+priv fn pointer_line(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return .None,
+    }
+    let line = text.lines().get_cloned(0) ?? ""
+    if line.is_empty() { .None } else { .Some(line) }
+}
+
+priv fn resolve_pointer(base: str, raw: str) -> str {
+    if std.path.is_abs(raw) { std.path.normalize(raw) } else { std.path.normalize(std.path.join(base, raw)) }
+}
+
+/// The git dirs for a normal clone, or for a linked worktree whose `.git` is a `gitdir:` file.
+priv fn fallback_loc(path: str) -> Loc needs { std.sys.Fs } {
+    let dot = std.path.join(path, ".git")
+    let .Some(line) = pointer_line(dot) else { return Loc { git_dir: dot.clone(), common_dir: dot } }
+    if !line.starts_with("gitdir: ") { return Loc { git_dir: dot.clone(), common_dir: dot } }
+    let git_dir = resolve_pointer(path, line[8..line.len()].clone())
+    let common = match pointer_line(std.path.join(git_dir, "commondir")) {
+        .Some(rel) => resolve_pointer(git_dir, rel),
+        .None => git_dir.clone(),
+    }
+    Loc { git_dir: git_dir, common_dir: common }
+}
+
+priv fn locate(path: str) -> Loc needs { std.sys.Fs } {
+    try {
+        let repo = open_exactly(path)?
+        Loc { git_dir: repo.git_dir, common_dir: repo.common_dir }
+    } catch {
+        Unreadable { .. } => fallback_loc(path),
     }
 }
 
 pub fn check(
     path: str, checks: Checks, global_ignore: str,
 ) -> Outcome needs { std.sys.Fs, std.sys.Process, Owners } {
-    let git_dir = std.path.join(path, ".git")
-    let config = read_config(git_dir)
+    let loc = locate(path)
+    let config = read_config(loc.common_dir)
     if config is .Some(c) && c.ignore { return .Hidden }
-    if Owners.is_foreign(git_dir) { return .Skipped(.UnsafeOwner) }
-    if (std.sys.Fs.exists(std.path.join(git_dir, "index.lock")) ?? false) { return .Skipped(.Locked) }
-    if checks.fetch { let _ = git_output(path, ["fetch", "-q"]) }
+    if Owners.is_foreign(std.path.join(path, ".git")) || Owners.is_foreign(loc.git_dir) {
+        return .Skipped(.UnsafeOwner)
+    }
+    if (std.sys.Fs.exists(std.path.join(loc.git_dir, "index.lock")) ?? false) { return .Skipped(.Locked) }
+    if checks.fetch { let _ = git_output(path, loc.git_dir, ["fetch", "-q"]) }
 
     let status = Status.empty()
-    let repo = (try open_exactly(path, git_dir)).ok()
+    let repo = (try open_exactly(path)).ok()
     let in_process = try { read_branches(repo, config, checks, mut status)?; true } catch {
         Unreadable { .. } => {
-            branches_from_git(path, checks, mut status)
+            branches_from_git(path, loc.git_dir, checks, mut status)
             false
         },
     }
     if checks.stashes {
         // A format `pkg/git` can't read may keep the stash log somewhere else, so `git` counts.
-        status.stashes = if in_process { count_stashes(git_dir) } else {
-            stashes_from_git(path) ?? count_stashes(git_dir)
+        status.stashes = if in_process { count_stashes(loc.common_dir) } else {
+            stashes_from_git(path, loc.git_dir) ?? count_stashes(loc.common_dir)
         }
     }
-    try { read_worktree(path, repo, checks, global_ignore, mut status)? } catch {
-        Unreadable { .. } => worktree_from_git(path, checks, mut status),
+    try { read_worktree(path, loc.git_dir, repo, checks, global_ignore, mut status)? } catch {
+        Unreadable { .. } => worktree_from_git(path, loc.git_dir, checks, mut status),
     }
     .Checked(status)
 }
 
 /// Opens the repository at `path`. `git.open` also searches the parents, so a damaged `.git`
 /// could otherwise answer for the repository around it.
-priv fn open_exactly(path: str, git_dir: str) -> git.Repo needs { std.sys.Fs } fails { Unreadable } {
+priv fn open_exactly(path: str) -> git.Repo needs { std.sys.Fs } fails { Unreadable } {
     let repo = try {
         let opened = git.open(path)?
-        if opened.bare || opened.git_dir != std.sys.Fs.resolve(git_dir)? { fail Unreadable {} }
+        if opened.bare || !opened.prefix.is_empty() { fail Unreadable {} }
         opened
     } catch { _ => fail Unreadable {} }
     repo
@@ -114,8 +155,8 @@ priv fn count_stashes(git_dir: str) -> u64 needs { std.sys.Fs } {
     n
 }
 
-priv fn stashes_from_git(path: str) -> Option<u64> needs { std.sys.Process } {
-    let .Some(list) = git_output(path, ["stash", "list"]) else { return .None }
+priv fn stashes_from_git(path: str, git_dir: str) -> Option<u64> needs { std.sys.Process } {
+    let .Some(list) = git_output(path, git_dir, ["stash", "list"]) else { return .None }
     .Some(list.lines().len())
 }
 
@@ -192,14 +233,14 @@ pub fn parse_branch_list(text: str, checks: Checks, mut status: Status) {
     }
 }
 
-priv fn branches_from_git(path: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
-    status.branch = (git_output(path, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "").trim()
+priv fn branches_from_git(path: str, git_dir: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
+    status.branch = (git_output(path, git_dir, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "").trim()
     let format = "--format=%(refname:lstrip=2)%00%(upstream)%00%(upstream:track)"
-    parse_branch_list(git_output(path, ["for-each-ref", format, "refs/heads"]) ?? "", checks, mut status)
+    parse_branch_list(git_output(path, git_dir, ["for-each-ref", format, "refs/heads"]) ?? "", checks, mut status)
 }
 
 priv fn read_worktree(
-    path: str, repo: Option<git.Repo>, checks: Checks, global_ignore: str, mut status: Status,
+    path: str, git_dir: str, repo: Option<git.Repo>, checks: Checks, global_ignore: str, mut status: Status,
 ) needs { std.sys.Fs, std.sys.Process } fails { Unreadable } {
     if !checks.uncommitted && !checks.untracked { return }
     let .Some(r) = repo else { fail Unreadable {} }
@@ -217,7 +258,7 @@ priv fn read_worktree(
         .None => false,
         .Certain => true,
         // Clean filters such as git-crypt can make an untouched file look edited, so `git` decides.
-        .Likely => match git_status(path, "no") {
+        .Likely => match git_status(path, git_dir, "no") {
             .Some(text) => parse_changes(text).uncommitted,
             .None => true,
         },
@@ -254,13 +295,13 @@ pub fn parse_changes(text: str) -> Changes {
     changes
 }
 
-priv fn git_status(path: str, untracked: str) -> Option<str> needs { std.sys.Process } {
-    git_output(path, ["status", "--porcelain", "--ignore-submodules=untracked", "--untracked-files=$untracked"])
+priv fn git_status(path: str, git_dir: str, untracked: str) -> Option<str> needs { std.sys.Process } {
+    git_output(path, git_dir, ["status", "--porcelain", "--ignore-submodules=untracked", "--untracked-files=$untracked"])
 }
 
-priv fn worktree_from_git(path: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
+priv fn worktree_from_git(path: str, git_dir: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
     // A repository even `git` can't read is reported, not passed over as clean.
-    let changes = match git_status(path, if checks.untracked { "normal" } else { "no" }) {
+    let changes = match git_status(path, git_dir, if checks.untracked { "normal" } else { "no" }) {
         .Some(text) => parse_changes(text),
         .None => Changes { uncommitted: true, untracked: false },
     }

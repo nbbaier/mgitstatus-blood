@@ -44,7 +44,7 @@ sleep 1.1; touch touched/a.txt; echo a > touched/a.txt
 c slash q; (cd slash; g branch a-b; g branch a/c; g branch a0)
 (cd crlf; echo '* text=auto'>.gitattributes; g add .; g commit -qm at; g push -q; sleep 1.1; printf 'a\r\n'>a.txt)
 (cd submod; g submodule --quiet add $R/remotes/clean.git sub; g commit -qm sub; g push -q); cp -a submod submod-dirty; echo x>>submod-dirty/sub/a.txt; cp -a submod submod-unt; echo x>submod-unt/sub/new
-(cd wt; g worktree add -q ../wt-linked -b wtb)
+(cd wt; g worktree add -q ../wt-linked -b wtb); echo dirty >> wt-linked/a.txt
 g init -q empty; mkdir -p brokengit/.git plain/deep/er; mk plain/r3; mk plain/deep/r4; mk plain/deep/er/r5; echo f > file.txt
 mk locked; touch locked/.git/index.lock
 mk ignme; git -C ignme config mgitstatus.ignore true

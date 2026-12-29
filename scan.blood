@@ -19,6 +19,25 @@ priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+priv fn is_gitfile(path: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return false,
+    }
+    text.starts_with("gitdir: ")
+}
+
+priv fn is_repo(path: str) -> bool needs { std.sys.Fs } {
+    let dot = std.path.join(path, ".git")
+    let kind = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(dot))?.kind } catch {
+        std.sys.IoError { .. } => return false
+    }
+    match kind {
+        .Dir => true,
+        .File => is_gitfile(dot),
+        .Symlink | .Other => false,
+    }
+}
+
 priv fn covers(path: str, prefix: str) -> bool {
     path == prefix || std.path.is_under_in(std.path.host_flavor(), path, prefix)
 }
@@ -55,7 +74,7 @@ pub fn find_dirs(root: str, depth: Depth, excludes: [str]) -> Vec<Found> needs {
 priv fn scan_dir(
     path: str, root: str, level: u64, depth: Depth, excludes: [str], mut followed: Set<str>, mut found: Vec<Found>,
 ) needs { std.sys.Fs } {
-    found.push(Found { path: path.clone(), is_repo: is_dir(std.path.join(path, ".git")) })
+    found.push(Found { path: path.clone(), is_repo: is_repo(path) })
     if depth is .Within(max) && level >= max { return }
     // An unreadable directory is still reported above, but has no children to offer.
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return }
