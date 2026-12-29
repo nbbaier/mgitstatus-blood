@@ -27,9 +27,11 @@ such as `mgs`. Run `mgitstatus --help` for the flags.
 
 <!-- CLI flags from main.blood Args -->
 
-`--exclude PATH` skips that directory and everything under it. Repeat the flag to skip more than
-one path. A relative `PATH` matches the path as scanned, and also the path under each scan root,
-so `mgitstatus ~/Code --exclude vendor` skips `~/Code/vendor`.
+`--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
+more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
+scan. A glob such as `**/vendor` matches gitignore-style paths. Any other relative `PATH` matches
+the path as scanned, and also the path under each scan root, so
+`mgitstatus ~/Code --exclude old/tree` skips `~/Code/old/tree`.
 
 <!-- exit status of mgitstatus.main -->
 
@@ -64,7 +66,7 @@ It never writes to a repository, except when you ask it to fetch.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
-- `--exclude PATH` skips that directory and everything under it.
+- `--exclude PATH` skips a path, a matching directory name, or a glob, and everything under it.
 - Linked worktrees and submodule checkouts are reported. Their `.git` is a file, so the Go
   version skips them.
 

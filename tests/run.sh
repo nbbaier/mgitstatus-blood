@@ -60,6 +60,9 @@ excluded=$("$bin" -d 0 -b --exclude nested-unt --exclude plain . || true)
 if printf '%s\n' "$excluded" | grep -q '^nested-unt'; then echo "fail: --exclude nested-unt still reported that tree"; exit 1; fi
 if printf '%s\n' "$excluded" | grep -q '^plain'; then echo "fail: --exclude plain still reported that tree"; exit 1; fi
 if ! printf '%s\n' "$excluded" | grep -q '^clean '; then echo "fail: --exclude dropped a repository that should remain"; exit 1; fi
+named=$("$bin" -d 0 -b --exclude '**/sub' . || true)
+if printf '%s\n' "$named" | grep -q '^submod/sub '; then echo "fail: --exclude '**/sub' still reported a matching directory"; exit 1; fi
+if ! printf '%s\n' "$named" | grep -q '^submod '; then echo "fail: --exclude '**/sub' dropped the parent repository"; exit 1; fi
 "$bin" --no-depth clean >/dev/null || { echo "fail: a clean repository should exit 0"; exit 1; }
 if "$bin" --no-depth dirty >/dev/null; then echo "fail: uncommitted changes should exit 1"; exit 1; fi
 if "$bin" --no-depth locked >/dev/null; then echo "fail: a locked repository should exit 1"; exit 1; fi

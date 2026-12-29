@@ -10,7 +10,7 @@ priv struct Args {
     @cli.Command(short: "b", help: "Show the branch that is checked out") branch: bool,
     @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
     @cli.Command(short: "d", default: "2", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit)") depth: u64,
-    @cli.Command(value_name: "PATH", help: "Skip this directory and everything under it") exclude: Vec<str>,
+    @cli.Command(value_name: "PATH", help: "Skip this path, a matching name, or a glob, and everything under it") exclude: Vec<str>,
     @cli.Command(short: "e", long: "no-ok", help: "Leave out repositories that are ok") no_ok: bool,
     @cli.Command(short: "f", help: "Run 'git fetch' in each repository first (slow)") fetch: bool,
     @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,

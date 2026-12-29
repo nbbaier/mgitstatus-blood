@@ -42,11 +42,46 @@ priv fn covers(path: str, prefix: str) -> bool {
     path == prefix || std.path.is_under_in(std.path.host_flavor(), path, prefix)
 }
 
-priv fn excluded(path: str, root: str, excludes: [str]) -> bool {
-    let p = std.path.normalize(path)
-    let r = std.path.normalize(root)
+priv fn is_glob(pattern: str) -> bool {
+    pattern.contains("*") || pattern.contains("?") || pattern.contains("[") || pattern.contains("{")
+}
+
+priv fn bare_name(pattern: str) -> bool {
+    !std.path.is_abs(pattern) && !pattern.contains("/")
+}
+
+priv struct Rules {
+    prefixes: Vec<str>
+    globs: Vec<walk.Glob>
+}
+
+priv fn rules(excludes: [str]) -> Rules {
+    let prefixes: Vec<str> = []
+    let globs: Vec<walk.Glob> = []
     for raw in excludes {
         if raw.is_empty() { continue }
+        let e = std.path.normalize(raw)
+        if is_glob(e) || bare_name(e) { globs.push(walk.Glob.parse(e)) }
+        else { prefixes.push(e) }
+    }
+    Rules { prefixes: prefixes, globs: globs }
+}
+
+priv fn glob_hit(globs: [walk.Glob], path: str, root: str) -> bool {
+    let p = std.path.normalize(path)
+    let rel = std.path.relative(std.path.normalize(root), p)
+    for g in globs {
+        if !rel.is_empty() && g.matches(rel, .Dir) { return true }
+        if g.matches(p, .Dir) { return true }
+    }
+    false
+}
+
+priv fn excluded(path: str, root: str, skip: Rules) -> bool {
+    if glob_hit(skip.globs, path, root) { return true }
+    let p = std.path.normalize(path)
+    let r = std.path.normalize(root)
+    for raw in skip.prefixes {
         let e = std.path.normalize(raw)
         if covers(p, e) { return true }
         if std.path.is_abs(e) { continue }
@@ -58,21 +93,22 @@ priv fn excluded(path: str, root: str, excludes: [str]) -> bool {
 
 /// Lists `root` and the directories below it. Symlinked directories are followed, each target
 /// once, so a link back up the tree ends. `.git` itself is never entered. A path that equals an
-/// exclude, or lies under one, is left out along with everything below it.
+/// exclude, lies under one, matches a name, or matches a glob is left out with everything below it.
 pub fn find_dirs(root: str, depth: Depth, excludes: [str]) -> Vec<Found> needs { std.sys.Fs } fails { std.sys.IoError } {
     if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))?.kind is .Dir) {
         fail std.sys.io(.NotDir, root)
     }
     let found: Vec<Found> = []
-    if excluded(root, root, excludes) { return found }
+    let skip = rules(excludes)
+    if excluded(root, root, skip) { return found }
     let followed: Set<str> = Set.new()
     followed.insert(std.sys.Fs.resolve(root)?)
-    scan_dir(std.path.normalize(root), root, 0, depth, excludes, mut followed, mut found)
+    scan_dir(std.path.normalize(root), root, 0, depth, skip, mut followed, mut found)
     found
 }
 
 priv fn scan_dir(
-    path: str, root: str, level: u64, depth: Depth, excludes: [str], mut followed: Set<str>, mut found: Vec<Found>,
+    path: str, root: str, level: u64, depth: Depth, skip: Rules, mut followed: Set<str>, mut found: Vec<Found>,
 ) needs { std.sys.Fs } {
     found.push(Found { path: path.clone(), is_repo: is_repo(path) })
     if depth is .Within(max) && level >= max { return }
@@ -81,13 +117,13 @@ priv fn scan_dir(
     for entry in entries {
         if entry.name == ".git" { continue }
         let child = std.path.normalize(std.path.join(path, entry.name))
-        if excluded(child, root, excludes) { continue }
+        if excluded(child, root, skip) { continue }
         let enter = match entry.kind {
             .Dir => true,
             .Symlink => is_dir(child) && first_visit(child, mut followed),
             .File | .Other => false,
         }
-        if enter { scan_dir(child, root, level + 1, depth, excludes, mut followed, mut found) }
+        if enter { scan_dir(child, root, level + 1, depth, skip, mut followed, mut found) }
     }
 }
 

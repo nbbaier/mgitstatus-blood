@@ -135,6 +135,12 @@ test "exclude skips a directory and everything under it" {
         assert find_dirs(t.path(), .Unlimited, [t.path()])?.is_empty()
         let dotted = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["./z/"])? if f.is_repo]
         assert dotted == ["a", "ab", "keep"]
+        std.sys.Fs.make_dir_all(t.join("keep/node_modules/.git"))?
+        std.sys.Fs.make_dir_all(t.join("ab/vendor/.git"))?
+        let named = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["node_modules"])? if f.is_repo]
+        assert named == ["a", "ab", "ab/vendor", "keep", "z/deep"]
+        let globbed = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["**/vendor"])? if f.is_repo]
+        assert globbed == ["a", "ab", "keep", "keep/node_modules", "z/deep"]
     }
 }
 
