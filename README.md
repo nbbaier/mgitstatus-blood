@@ -39,6 +39,9 @@ The exit status is 0 when every reported repository is ok. It is 1 when a scan d
 be read, or when a repository has leftover work, a lock, or unsafe ownership. Repositories hidden
 with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the status.
 
+When `--depth` stops the scan and some directories were not entered, a note is printed on stderr
+unless `--json` is set. The default depth is still 2.
+
 ## How it works
 
 The Go version runs `git` many times for each repository. This one reads refs, commits, the index

@@ -78,6 +78,7 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
     let roots: Vec<str> = if args.dirs.is_empty() { ["."] } else { args.dirs.clone() }
     let code = 0u8
     let found: Vec<Found> = []
+    let unentered = 0u64
     for root in roots {
         let more = find_dirs(root, depth, args.exclude) catch {
             std.sys.IoError { kind, .. } => {
@@ -86,7 +87,12 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
                 continue
             }
         }
-        for f in move more { found.push(f) }
+        unentered += more.unentered
+        for f in move more.found { found.push(f) }
+    }
+    if !args.json && unentered > 0 && depth is .Within(n) && n > 0 {
+        let noun = if unentered == 1 { "directory" } else { "directories" }
+        std.sys.Stdio.eprintln("mgitstatus: stopped at depth $n; $unentered $noun not entered")
     }
 
     let global_ignore = if args.no_untracked { "" } else { find_global_ignore() }

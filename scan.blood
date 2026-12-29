@@ -6,6 +6,11 @@ pub struct Found {
     pub is_repo: bool
 }
 
+pub struct Listing {
+    pub found: Vec<Found>
+    pub unentered: u64
+}
+
 /// `Within(0)` is the named directory alone.
 @derive(Copy, Eq, Show)
 pub enum Depth {
@@ -94,24 +99,29 @@ priv fn excluded(path: str, root: str, skip: Rules) -> bool {
 /// Lists `root` and the directories below it. Symlinked directories are followed, each target
 /// once, so a link back up the tree ends. `.git` itself is never entered. A path that equals an
 /// exclude, lies under one, matches a name, or matches a glob is left out with everything below it.
-pub fn find_dirs(root: str, depth: Depth, excludes: [str]) -> Vec<Found> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn find_dirs(root: str, depth: Depth, excludes: [str]) -> Listing needs { std.sys.Fs } fails { std.sys.IoError } {
     if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))?.kind is .Dir) {
         fail std.sys.io(.NotDir, root)
     }
     let found: Vec<Found> = []
+    let unentered = 0u64
     let skip = rules(excludes)
-    if excluded(root, root, skip) { return found }
+    if excluded(root, root, skip) { return Listing { found: found, unentered: unentered } }
     let followed: Set<str> = Set.new()
     followed.insert(std.sys.Fs.resolve(root)?)
-    scan_dir(std.path.normalize(root), root, 0, depth, skip, mut followed, mut found)
-    found
+    scan_dir(std.path.normalize(root), root, 0, depth, skip, mut followed, mut found, mut unentered)
+    Listing { found: found, unentered: unentered }
 }
 
 priv fn scan_dir(
     path: str, root: str, level: u64, depth: Depth, skip: Rules, mut followed: Set<str>, mut found: Vec<Found>,
+    mut unentered: u64,
 ) needs { std.sys.Fs } {
     found.push(Found { path: path.clone(), is_repo: is_repo(path) })
-    if depth is .Within(max) && level >= max { return }
+    if depth is .Within(max) && level >= max {
+        count_unentered(path, root, skip, mut followed, mut unentered)
+        return
+    }
     // An unreadable directory is still reported above, but has no children to offer.
     let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return }
     for entry in entries {
@@ -123,7 +133,27 @@ priv fn scan_dir(
             .Symlink => is_dir(child) && first_visit(child, mut followed),
             .File | .Other => false,
         }
-        if enter { scan_dir(child, root, level + 1, depth, skip, mut followed, mut found) }
+        if enter { scan_dir(child, root, level + 1, depth, skip, mut followed, mut found, mut unentered) }
+    }
+}
+
+priv fn count_unentered(
+    path: str, root: str, skip: Rules, mut followed: Set<str>, mut unentered: u64,
+) needs { std.sys.Fs } {
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return }
+    for entry in entries {
+        if entry.name == ".git" { continue }
+        let child = std.path.normalize(std.path.join(path, entry.name))
+        if excluded(child, root, skip) { continue }
+        let enter = match entry.kind {
+            .Dir => true,
+            .Symlink => is_dir(child) && first_visit(child, mut followed),
+            .File | .Other => false,
+        }
+        if enter {
+            unentered += 1
+            count_unentered(child, root, skip, mut followed, mut unentered)
+        }
     }
 }
 

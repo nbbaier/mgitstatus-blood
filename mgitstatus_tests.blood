@@ -106,11 +106,13 @@ test "repositories after a symlink are still found" {
         // A link back to the top must not loop.
         std.sys.Fs.symlink(t.path(), t.join("c-up"))?
         let base = t.path().len() + 1
-        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [])? if f.is_repo]
+        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [])?.found if f.is_repo]
         assert repos == ["a", "b-link", "real", "z/deep"]
-        let near = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Within(1), [])? if f.is_repo]
+        let near = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Within(1), [])?.found if f.is_repo]
         assert near == ["a", "b-link", "real"]
-        assert find_dirs(t.path(), .Within(0), [])?.len() == 1
+        assert find_dirs(t.path(), .Within(0), [])?.found.len() == 1
+        assert find_dirs(t.path(), .Unlimited, [])?.unentered == 0
+        assert find_dirs(t.path(), .Within(1), [])?.unentered == 1
     }
 }
 
@@ -120,26 +122,26 @@ test "exclude skips a directory and everything under it" {
         defer std.r#test.TempDir.close_quiet(move t)
         for d in ["a/.git", "ab/.git", "z/deep/.git", "keep/.git"] { std.sys.Fs.make_dir_all(t.join(d))? }
         let base = t.path().len() + 1
-        let skipped = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["z"])? if f.is_repo]
+        let skipped = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["z"])?.found if f.is_repo]
         assert skipped == ["a", "ab", "keep"]
-        let nested = find_dirs(t.path(), .Unlimited, ["z/deep"])?
+        let nested = find_dirs(t.path(), .Unlimited, ["z/deep"])?.found
         let nested_repos = [f.path[base..f.path.len()].clone() for f in nested if f.is_repo]
         assert nested_repos == ["a", "ab", "keep"]
         assert nested.any({ f => std.path.relative(t.path(), f.path) == "z" })
         assert !nested.any({ f => std.path.relative(t.path(), f.path) == "z/deep" })
         let skip_a = t.join("a")?
-        let full = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [skip_a])? if f.is_repo]
+        let full = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [skip_a])?.found if f.is_repo]
         assert full == ["ab", "keep", "z/deep"]
-        let several = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["a", "keep"])? if f.is_repo]
+        let several = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["a", "keep"])?.found if f.is_repo]
         assert several == ["ab", "z/deep"]
-        assert find_dirs(t.path(), .Unlimited, [t.path()])?.is_empty()
-        let dotted = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["./z/"])? if f.is_repo]
+        assert find_dirs(t.path(), .Unlimited, [t.path()])?.found.is_empty()
+        let dotted = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["./z/"])?.found if f.is_repo]
         assert dotted == ["a", "ab", "keep"]
         std.sys.Fs.make_dir_all(t.join("keep/node_modules/.git"))?
         std.sys.Fs.make_dir_all(t.join("ab/vendor/.git"))?
-        let named = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["node_modules"])? if f.is_repo]
+        let named = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["node_modules"])?.found if f.is_repo]
         assert named == ["a", "ab", "ab/vendor", "keep", "z/deep"]
-        let globbed = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["**/vendor"])? if f.is_repo]
+        let globbed = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, ["**/vendor"])?.found if f.is_repo]
         assert globbed == ["a", "ab", "keep", "keep/node_modules", "z/deep"]
     }
 }
@@ -156,7 +158,7 @@ test "a linked worktree is found by its .git file" {
         std.sys.write_text(linked_git, "gitdir: ../main/.git/worktrees/linked\n")?
         std.sys.write_text(bogus_git, "not a gitfile\n")?
         let base = t.path().len() + 1
-        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [])? if f.is_repo]
+        let repos = [f.path[base..f.path.len()].clone() for f in find_dirs(t.path(), .Unlimited, [])?.found if f.is_repo]
         assert repos == ["linked", "main"]
     }
 }
