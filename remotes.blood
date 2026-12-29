@@ -1,0 +1,80 @@
+/// Lists a repository's remotes with the URL each is fetched from, as `git remote -v` shows them.
+namespace mgitstatus
+
+@derive(Eq, Show, std.Json)
+pub struct Remote {
+    pub name: str
+    pub url: str
+}
+
+@derive(Eq, Show)
+pub enum RemoteList {
+    Listed(Vec<Remote>)
+    Skipped(Problem)
+    /// `mgitstatus.ignore` is set.
+    Hidden
+}
+
+/// `url` as git fetches it: the longest `insteadOf` prefix that matches is replaced by its base,
+/// and the earlier rule wins between two of the same length.
+pub fn rewrite_url(url: str, rules: Vec<Rewrite>) -> str {
+    let base = ""
+    let longest: u64 = 0
+    for r in rules {
+        if r.prefix.len() > longest && url.starts_with(r.prefix) {
+            longest = r.prefix.len()
+            base = r.base.clone()
+        }
+    }
+    if longest == 0 { return url.clone() }
+    "$base${url[longest..url.len()]}"
+}
+
+/// The remotes in name order. `global` holds the rules from outside the repository, which git
+/// reads before the repository's own.
+pub fn Config.remotes(c: Config, global: Vec<Rewrite>) -> Vec<Remote> {
+    let rules: Vec<Rewrite> = []
+    for r in global { rules.push(Rewrite { base: r.base.clone(), prefix: r.prefix.clone() }) }
+    for r in c.rewrites { rules.push(Rewrite { base: r.base.clone(), prefix: r.prefix.clone() }) }
+    let names: Vec<str> = [n.clone() for n in c.urls.keys_view()]
+    names.sort()
+    [Remote { name: n.clone(), url: rewrite_url(c.urls.get_cloned(n) ?? "", rules) } for n in names]
+}
+
+/// `git remote -v` output. Only the fetch lines count: `name TAB url (fetch)`.
+pub fn parse_remote_list(text: str) -> Vec<Remote> {
+    let out: Vec<Remote> = []
+    for line in text.lines() {
+        let tab = line.find("\t") catch { NotFound { .. } => continue }
+        let end = line.find_from(" (fetch)", tab) catch { NotFound { .. } => continue }
+        out.push(Remote { name: line[0..tab].clone(), url: line[tab + 1..end].clone() })
+    }
+    out
+}
+
+/// `git config -z --get-regexp '^url\..*\.insteadof$'` output: `key LF value NUL` for each rule.
+pub fn parse_rewrites(text: str) -> Vec<Rewrite> {
+    let out: Vec<Rewrite> = []
+    for item in text.split("\0") {
+        let cut = item.find("\n") catch { NotFound { .. } => continue }
+        let key = item[0..cut].clone()
+        if key.len() <= "url..insteadof".len() || !key.starts_with("url.") || !key.ends_with(".insteadof") { continue }
+        out.push(Rewrite {
+            base: key["url.".len()..key.len() - ".insteadof".len()].clone(),
+            prefix: item[cut + 1..item.len()].clone(),
+        })
+    }
+    out
+}
+
+/// The remotes of the repository at `path`. A config that includes another file is left to `git`.
+pub fn list_remotes(path: str, global: Vec<Rewrite>) -> RemoteList needs { std.sys.Fs, std.sys.Process, Owners } {
+    let loc = locate(path)
+    let config = read_config(loc.common_dir)
+    if config is .Some(c) && c.ignore { return .Hidden }
+    if Owners.is_foreign(std.path.join(path, ".git")) || Owners.is_foreign(loc.git_dir) {
+        return .Skipped(.UnsafeOwner)
+    }
+    if config is .Some(c) && !c.has_include { return .Listed(c.remotes(global)) }
+    .Listed(parse_remote_list(git_output(path, loc.git_dir, ["remote", "-v"]) ?? ""))
+}

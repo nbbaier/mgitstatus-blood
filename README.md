@@ -3,7 +3,7 @@
 Shows uncommitted, untracked and unpushed work across many Git repositories. This is a
 [Blood](https://github.com/anomalyco/blood) rewrite of the Go
 [mgitstatus](https://github.com/nbbaier/mgitstatus), with the same output and the same flags,
-plus `--exclude`.
+plus `--exclude` and `--remotes`.
 
 ```
 $ mgitstatus ~/Code
@@ -33,11 +33,27 @@ scan. A glob such as `**/vendor` matches gitignore-style paths. Any other relati
 the path as scanned, and also the path under each scan root, so
 `mgitstatus ~/Code --exclude old/tree` skips `~/Code/old/tree`.
 
+`--remotes` lists each repository's remotes instead of checking it, one line per remote:
+
+```
+$ mgitstatus --remotes ~/Code
+/home/me/Code/project-a: origin https://github.com/me/project-a.git
+/home/me/Code/project-a: upstream https://github.com/them/project-a.git
+/home/me/Code/project-b: no remotes
+```
+
+The URL is the one `git remote -v` shows for fetching, with `url.<base>.insteadOf` rewrites
+applied. With `--json`, each repository is one object with `path` and a `remotes` array of
+`name` and `url`. The scan flags (`--depth`, `--exclude`, `--no-depth`, `-w`) work as usual; the
+status flags have no effect.
+
 <!-- exit status of mgitstatus.main -->
 
 The exit status is 0 when every reported repository is ok. It is 1 when a scan directory cannot
 be read, or when a repository has leftover work, a lock, or unsafe ownership. Repositories hidden
-with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the status.
+with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the status. With
+`--remotes`, leftover work is not checked, so only an unreadable directory or unsafe ownership
+gives 1.
 
 When `--depth` stops the scan and some directories were not entered, a note is printed on stderr
 unless `--json` is set. The default depth is still 2.
@@ -47,7 +63,7 @@ unless `--json` is set. The default depth is still 2.
 The Go version runs `git` many times for each repository. This one reads refs, commits, the index
 and ignore files itself, through Blood's `git` and `walk` packages. It runs `git`:
 
-- once at the start, to find your global ignore file
+- once at the start, to find your global ignore file, or with `--remotes` your `insteadOf` rules
 - to fetch, with `-f`
 - to confirm that an edited file really changed, since clean filters such as git-crypt can make an
   untouched file look edited
@@ -70,6 +86,7 @@ It never writes to a repository, except when you ask it to fetch.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
 - `--exclude PATH` skips a path, a matching directory name, or a glob, and everything under it.
+- `--remotes` lists remotes instead of statuses.
 - Linked worktrees and submodule checkouts are reported. Their `.git` is a file, so the Go
   version skips them.
 

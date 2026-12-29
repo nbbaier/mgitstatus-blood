@@ -162,3 +162,70 @@ test "a linked worktree is found by its .git file" {
         assert repos == ["linked", "main"]
     }
 }
+
+priv fn remotes_config() -> Config fails { std.Malformed } {
+    parse_config("""
+        [remote "origin"]
+            url = short:me/a.git
+            url = https://example.com/second.git
+            fetch = +refs/heads/*:refs/remotes/origin/*
+        [remote "backup"]
+            url = https://example.com/deep/b.git
+        [remote "no-url"]
+            fetch = +refs/heads/*:refs/remotes/no-url/*
+        [url "https://local.example/"]
+            insteadOf = https://example.com/deep/
+        """)?
+}
+
+test "remotes come out in name order with the first url" {
+    let found = remotes_config()?.remotes([])
+    assert found == [
+        Remote { name: "backup", url: "https://local.example/b.git" },
+        Remote { name: "origin", url: "short:me/a.git" },
+    ]
+}
+
+test "the longest insteadOf prefix wins, and the user's rule comes first" {
+    let global: Vec<Rewrite> = [
+        Rewrite { base: "ssh://git@example.net/", prefix: "short:" },
+        Rewrite { base: "https://global.example/", prefix: "https://example.com/deep/" },
+        Rewrite { base: "https://never.example/", prefix: "https://example.com/" },
+    ]
+    let found = remotes_config()?.remotes(global)
+    assert found[0].url == "https://global.example/b.git"
+    assert found[1].url == "ssh://git@example.net/me/a.git"
+    assert rewrite_url("https://other.example/x", global) == "https://other.example/x"
+}
+
+test "remote lists from git" {
+    let text = "origin\thttps://example.com/a.git (fetch)\norigin\thttps://example.com/a.git (push)\nup\t/srv/with space.git (fetch) [blob:none]\nup\t/srv/with space.git (push)\n"
+    assert parse_remote_list(text) == [
+        Remote { name: "origin", url: "https://example.com/a.git" },
+        Remote { name: "up", url: "/srv/with space.git" },
+    ]
+    assert parse_remote_list("").is_empty()
+}
+
+test "rewrite rules from git config" {
+    let text = "url.ssh://git@example.net/.insteadof\nshort:\0url.https://a.example/.insteadof\nhttps://b.example/\0core.editor\nvi\0"
+    assert parse_rewrites(text) == [
+        Rewrite { base: "ssh://git@example.net/", prefix: "short:" },
+        Rewrite { base: "https://a.example/", prefix: "https://b.example/" },
+    ]
+    assert parse_rewrites("").is_empty()
+}
+
+test "remotes output" {
+    let two: RemoteList = .Listed([
+        Remote { name: "backup", url: "https://example.com/b.git" },
+        Remote { name: "origin", url: "https://example.com/a.git" },
+    ])
+    assert format_remotes("a", two, Style {}) == "a: backup https://example.com/b.git\na: origin https://example.com/a.git\n"
+    assert format_remotes("a", two, Style { json: true })
+        == "{\"path\":\"a\",\"remotes\":[{\"name\":\"backup\",\"url\":\"https://example.com/b.git\"},{\"name\":\"origin\",\"url\":\"https://example.com/a.git\"}]}\n"
+    assert format_remotes("a", .Listed([]), Style {}) == "a: no remotes\n"
+    assert format_remotes("a", .Listed([]), Style { json: true }) == "{\"path\":\"a\",\"remotes\":[]}\n"
+    assert format_remotes("a", .Hidden, Style {}) == ""
+    assert format_remotes("a", .Skipped(.UnsafeOwner), Style {}) == "a: Unsafe ownership, owned by someone else. Skipping.\n"
+}

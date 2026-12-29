@@ -74,4 +74,19 @@ json_warn=$("$bin" -d 1 --json plain 2>&1 >/dev/null || true)
 if printf '%s\n' "$json_warn" | grep -q 'not entered'; then echo "fail: --json should not print the depth warning"; exit 1; fi
 start=$(date +%s); "$bin" -d 0 -f --throttle 1 plain >/dev/null || true; took=$(( $(date +%s) - start ))
 if [ "$took" -lt 3 ]; then echo "fail: --throttle 1 took ${took}s for three repositories, so fetches overlapped"; exit 1; fi
-"$bin" -d 0 -b . | diff "$expected" - && echo "ok: every repository reports what it should"
+"$bin" -d 0 -b . | diff "$expected" -
+echo "ok: every repository reports what it should"
+
+# --remotes prints what `git remote -v` lists for fetching, with rewrites and includes applied.
+printf '[url "ssh://git@example.net/"]\n\tinsteadOf = short:\n' >> "$HOME/.gitconfig"
+(cd clean; g remote add backup short:me/clean.git; g remote add zed https://example.com/deep/z.git; git config url.https://local.example/.insteadOf https://example.com/deep/)
+printf '[remote "extra"]\n\turl = https://example.com/extra.git\n' > "$R/extra.cfg"; git -C multi config include.path "$R/extra.cfg"
+for n in clean multi empty wt-linked reftable "weird name" submod/sub; do
+  want=$(git -C "$n" remote -v | awk -F'\t' -v n="$n" '/ \(fetch\)$/ { sub(/ \(fetch\)$/, "", $2); print n ": " $1 " " $2 }')
+  [ -n "$want" ] || want="$n: no remotes"
+  got=$("$bin" --remotes --no-depth "$n")
+  if [ "$got" != "$want" ]; then echo "fail: --remotes for $n printed '$got', but git lists '$want'"; exit 1; fi
+done
+"$bin" --remotes --no-depth dirty >/dev/null || { echo "fail: --remotes should exit 0 for a repository with leftover work"; exit 1; }
+if "$bin" --remotes --no-depth ignme | grep -q .; then echo "fail: --remotes should leave out a repository with mgitstatus.ignore"; exit 1; fi
+echo "ok: --remotes matches git remote -v"

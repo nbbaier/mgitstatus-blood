@@ -16,6 +16,7 @@ priv struct Args {
     @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
     @cli.Command(help: "Print one status per line") flatten: bool,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
+    @cli.Command(help: "List each repository's remotes instead of checking it") remotes: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
     @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
     @cli.Command(default: "0", value_name: "SEC", help: "With -f, fetch one repository at a time and wait this long before each") throttle: u64,
@@ -65,6 +66,16 @@ priv fn find_global_ignore() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     }
 }
 
+/// The `url.<base>.insteadOf` rules in the user's and the system's config.
+priv fn find_rewrites() -> Vec<Rewrite> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = "/"
+    for a in ["config", "-z", "--get-regexp", "^url\\..*\\.insteadof$"] { cmd.args.push(a.clone()) }
+    try { parse_rewrites(std.sys.Process.run(cmd)?.stdout) } catch {
+        std.sys.IoError { .. } | std.sys.Nonzero { .. } => [],
+    }
+}
+
 priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
     let style = Style {
         color: args.color || std.sys.Stdio.is_tty(1), flatten: args.flatten, json: args.json,
@@ -95,7 +106,8 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
         std.sys.Stdio.eprintln("mgitstatus: stopped at depth $n; $unentered $noun not entered")
     }
 
-    let global_ignore = if args.no_untracked { "" } else { find_global_ignore() }
+    let global_ignore = if args.no_untracked || args.remotes { "" } else { find_global_ignore() }
+    let rewrites: Vec<Rewrite> = if args.remotes { find_rewrites() } else { [] }
     let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: !args.no_stream })
     // A throttle is there to go easy on the remote, so those fetches run one at a time.
     let width = if args.fetch && args.throttle > 0 { 1 } else { std.num.max(std.tasks.Tasks.width(), 1) }
@@ -103,7 +115,11 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
         let path = found[i].path.clone()
         let text = ""
         let attention = false
-        if found[i].is_repo {
+        if found[i].is_repo && args.remotes {
+            let list = list_remotes(path, rewrites)
+            attention = list is .Skipped(_)
+            text = format_remotes(path, list, style)
+        } else if found[i].is_repo {
             if args.fetch && args.throttle > 0 {
                 std.tasks.sleep(std.time.seconds(args.throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return }
             }

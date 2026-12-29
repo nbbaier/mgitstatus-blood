@@ -29,6 +29,9 @@ priv struct StatusRow {
 @derive(std.Json)
 priv struct ErrorRow { error: str, path: str }
 
+@derive(std.Json)
+priv struct RemotesRow { path: str, remotes: Vec<Remote> }
+
 priv fn paint(style: Style, color: str, text: str) -> str {
     if style.color { "$color$text$RESET" } else { text.clone() }
 }
@@ -82,4 +85,19 @@ priv fn format_status(path: str, s: Status, style: Style) -> str {
     let out = ""
     for part in parts { out.push("$label: $part\n") }
     out
+}
+
+/// The text to print for the remotes of `path`: one line per remote, or `""` for nothing.
+pub fn format_remotes(path: str, list: RemoteList, style: Style) -> str {
+    match list {
+        .Hidden => "",
+        .Skipped(problem) => format_problem(path, problem, style),
+        .Listed(remotes) => {
+            if style.json { return "${std.json.encode(RemotesRow { path: path.clone(), remotes: remotes.clone() })}\n" }
+            if remotes.is_empty() { return "$path: ${paint(style, YELLOW, "no remotes")}\n" }
+            let out = ""
+            for r in remotes { out.push("$path: ${paint(style, CYAN, r.name)} ${r.url}\n") }
+            out
+        },
+    }
 }

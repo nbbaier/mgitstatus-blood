@@ -1,10 +1,18 @@
-/// The parts of `.git/config` this program needs: upstreams, fetch rules and the ignore switch.
+/// The parts of `.git/config` this program needs: upstreams, fetch rules, remote URLs and the
+/// ignore switch.
 namespace mgitstatus
 
 @derive(Eq, Show)
 pub struct Tracking {
     pub remote: str = ""
     pub merge: str = ""
+}
+
+/// `url.<base>.insteadOf`: a URL that starts with `prefix` is fetched from `base` instead.
+@derive(Eq, Show)
+pub struct Rewrite {
+    pub base: str = ""
+    pub prefix: str = ""
 }
 
 @derive(Eq, Show)
@@ -17,9 +25,15 @@ pub struct Config {
     pub tracking: Map<str, Tracking>
     /// `remote.<name>.fetch` rules, by remote name.
     pub fetch: Map<str, Vec<str>>
+    /// The first `remote.<name>.url`, by remote name.
+    pub urls: Map<str, str>
+    /// `url.<base>.insteadOf` rules, in file order.
+    pub rewrites: Vec<Rewrite>
 }
 
-pub fn Config.empty() -> Config { Config { tracking: Map.new(), fetch: Map.new() } }
+pub fn Config.empty() -> Config {
+    Config { tracking: Map.new(), fetch: Map.new(), urls: Map.new(), rewrites: [] }
+}
 
 /// `"feat"` out of `[branch "feat"]`, with `\"` and `\\` decoded.
 priv fn subsection(header: [u8]) -> str {
@@ -79,6 +93,10 @@ pub fn parse_config(data: [u8]) -> Config fails { std.Malformed } {
             let rules = config.fetch.get_cloned(name) ?? []
             rules.push(move value)
             config.fetch.insert(name.clone(), move rules)
+        } else if section == "remote" && key == "url" {
+            if !config.urls.contains(name) { config.urls.insert(name.clone(), move value) }
+        } else if section == "url" && key == "insteadof" {
+            config.rewrites.push(Rewrite { base: name.clone(), prefix: move value })
         }
     }
     config
