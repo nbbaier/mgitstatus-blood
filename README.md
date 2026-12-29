@@ -31,6 +31,12 @@ such as `mgs`. Run `mgitstatus --help` for the flags.
 one path. A relative `PATH` matches the path as scanned, and also the path under each scan root,
 so `mgitstatus ~/Code --exclude vendor` skips `~/Code/vendor`.
 
+<!-- exit status of mgitstatus.main -->
+
+The exit status is 0 when every reported repository is ok. It is 1 when a scan directory cannot
+be read, or when a repository has leftover work, a lock, or unsafe ownership. Repositories hidden
+with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the status.
+
 ## How it works
 
 The Go version runs `git` many times for each repository. This one reads refs, commits, the index
@@ -53,6 +59,8 @@ It never writes to a repository, except when you ask it to fetch.
   count toward `--depth`.
 - `-w` doesn't list the folders inside `.git`.
 - A directory that doesn't exist is an error, with exit status 1.
+- The exit status is also 1 when a reported repository needs attention. The Go version exits 0
+  unless a scan directory is missing.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.

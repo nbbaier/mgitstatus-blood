@@ -31,6 +31,15 @@ pub enum Outcome {
     Hidden
 }
 
+/// Whether this outcome should make the process fail: a skipped repository, or one that is not ok.
+pub fn Outcome.attention(o: Outcome) -> bool {
+    match o {
+        .Hidden => false,
+        .Skipped(_) => true,
+        .Checked(status) => !status.ok(),
+    }
+}
+
 /// Which checks to run.
 @derive(Copy)
 pub struct Checks {

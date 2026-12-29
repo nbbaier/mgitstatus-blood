@@ -5,6 +5,7 @@ priv const VERSION: str = "mgitstatus 0.1.0 (Blood)"
 
 /// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
 @derive(cli.Command)
+@cli.Command(after_help: "Exit status is 0 when every reported repository is ok, and 1 when a scan directory cannot be read or a repository needs attention.")
 priv struct Args {
     @cli.Command(short: "b", help: "Show the branch that is checked out") branch: bool,
     @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
@@ -33,9 +34,11 @@ priv struct Printer {
     waiting: Map<u64, str>
     held: str = ""
     stream: bool
+    attention: bool = false
 }
 
-priv fn Printer.add(mut p: Printer, index: u64, text: str) needs { std.sys.Stdio } {
+priv fn Printer.add(mut p: Printer, index: u64, text: str, attention: bool) needs { std.sys.Stdio } {
+    if attention { p.attention = true }
     p.waiting.insert(index, text.clone())
     let ready = ""
     while p.waiting.remove(p.next) is .Some(t) {
@@ -93,19 +96,22 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
     std.tasks.for_n_unordered(found.len(), width) { i =>
         let path = found[i].path.clone()
         let text = ""
+        let attention = false
         if found[i].is_repo {
             if args.fetch && args.throttle > 0 {
                 std.tasks.sleep(std.time.seconds(args.throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return }
             }
-            text = format_outcome(path, check(path, checks, global_ignore), style)
+            let outcome = check(path, checks, global_ignore)
+            attention = outcome.attention()
+            text = format_outcome(path, outcome, style)
         } else if args.warn && path != "." {
             text = format_not_a_repo(path, style)
         }
-        printer.with { mut p => p.add(i, text) }
+        printer.with { mut p => p.add(i, text, attention) }
     }
     let done = std.sync.Mutex.into_inner(move printer)
     write(done.held)
-    code
+    if done.attention { 1 } else { code }
 }
 
 pub fn main() -> u8 {
