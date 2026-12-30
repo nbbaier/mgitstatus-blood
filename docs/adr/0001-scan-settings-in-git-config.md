@@ -1,6 +1,6 @@
 # Scan settings live in the user's global git config
 
-Default scan roots, excludes and flags are read from `[mgitstatus]` in the user-wide git config, rather than from a file such as `~/.config/mgitstatus`. `mgitstatus.ignore` already lives in git config, `git` is already run at startup to read it, and git handles includes for us, so a separate file would add a second format, location and dependency for little gain.
+Default scan roots, excludes and flags are read from `[mgitstatus]` in the user-wide git config (global and system), rather than from a file such as `~/.config/mgitstatus`. `mgitstatus.ignore` already lives in git config, `git` is already run at startup to read it, and git handles includes for us, so a separate file would add a second format, location and dependency for little gain.
 
 ## Considered Options
 

@@ -48,12 +48,6 @@ priv fn subsection(header: [u8]) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-priv fn is_true(value: str) -> bool {
-    let v = std.text.lower(value)
-    if v == "true" || v == "yes" || v == "on" { return true }
-    (std.num.parse_i64(v) ?? 0) != 0
-}
-
 pub fn parse_config(data: [u8]) -> Config fails { std.Malformed } {
     let config = Config.empty()
     let section = ""
@@ -84,7 +78,7 @@ pub fn parse_config(data: [u8]) -> Config fails { std.Malformed } {
         }
         if at == start { break }
         if section == "mgitstatus" && key == "ignore" {
-            config.ignore = is_true(value)
+            config.ignore = parse_switch(.Some(value)) ?? false
         } else if section == "branch" && (key == "remote" || key == "merge") {
             let t = config.tracking.get_cloned(name) ?? Tracking {}
             if key == "remote" { t.remote = move value } else if t.merge.is_empty() { t.merge = move value }

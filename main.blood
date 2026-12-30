@@ -5,7 +5,7 @@ priv const VERSION: str = "mgitstatus 0.1.0 (Blood)"
 
 /// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
 @derive(cli.Command)
-@cli.Command(after_help: "Exit status is 0 when every reported repository is ok, and 1 when a scan directory cannot be read or a repository needs attention. It is 2 when a flag or setting is invalid.\n\nMost flags can be set in your git config, under [mgitstatus]. Every --no-X flag for such a setting has an opposite, such as --ok for --no-ok, to undo it for one run.")
+@cli.Command(after_help: "Exit status is 0 when every reported repository is ok, and 1 when a scan root cannot be read or a repository needs attention. It is 2 when a flag or setting is invalid.\n\nMost flags can be set in your git config, under [mgitstatus]. Every --no-X flag for such a setting has an opposite, such as --ok for --no-ok, to undo it for one run.")
 priv enum Args {
     @cli.Command(root: true) Status(StatusArgs)
     @cli.Command(help: "List each repository's remotes instead of checking it") Remotes(RemotesArgs)
@@ -92,12 +92,19 @@ priv fn write(text: str) needs { std.sys.Stdio } {
     let _ = std.sys.Stdio.write_out_or_broken_pipe(text) ?? false
 }
 
+/// `git config` with `args`, run from `/` to keep the current repository's own config out.
+pub fn git_config(args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("git")
+    cmd.cwd = "/"
+    cmd.args.push("config")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd
+}
+
 /// The user's ignore file. `git` resolves config includes and the system file; without it, the
 /// usual locations are read directly.
 priv fn find_global_ignore() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    let cmd = std.sys.command("git")
-    cmd.cwd = "/"
-    for a in ["config", "--type=path", "--get", "core.excludesFile"] { cmd.args.push(a.clone()) }
+    let cmd = git_config(["--type=path", "--get", "core.excludesFile"])
     try { std.sys.Process.run(cmd)?.stdout.trim() } catch {
         std.sys.IoError { .. } | std.sys.Nonzero { .. } => walk.resolve_global_ignore_env() ?? "",
     }
@@ -105,9 +112,7 @@ priv fn find_global_ignore() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Pro
 
 /// The `url.<base>.insteadOf` rules in the user's and the system's config.
 priv fn find_rewrites() -> Vec<Rewrite> needs { std.sys.Process } {
-    let cmd = std.sys.command("git")
-    cmd.cwd = "/"
-    for a in ["config", "-z", "--get-regexp", "^url\\..*\\.insteadof$"] { cmd.args.push(a.clone()) }
+    let cmd = git_config(["-z", "--get-regexp", "^url\\..*\\.insteadof$"])
     try { parse_rewrites(std.sys.Process.run(cmd)?.stdout) } catch {
         std.sys.IoError { .. } | std.sys.Nonzero { .. } => [],
     }
@@ -138,8 +143,8 @@ priv fn plan(flags: ScanFlags, settings: Settings, style: Style) -> Scan {
     Scan {
         roots: roots, exclude: exclude,
         depth: if flags.no_depth { .Within(0) } else if depth == 0 { .Unlimited } else { .Within(depth) },
-        warn: settings.switch(flags.warn, "warn", false),
-        stream: settings.switch(opposite(flags.no_stream), "stream", true),
+        warn: settings.switch(flags.warn, .Warn, false),
+        stream: settings.switch(opposite(flags.no_stream), .Stream, true),
         style: style,
     }
 }
@@ -152,17 +157,17 @@ priv fn run_status(args: StatusArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.
     let .Some(s) = user_settings(args.no_config) else { return 2 }
     let checks = Checks {
         fetch: args.fetch,
-        push: s.switch(opposite(args.no_push), "push", true),
-        pull: s.switch(opposite(args.no_pull), "pull", true),
-        upstream: s.switch(opposite(args.no_upstream), "upstream", true),
-        uncommitted: s.switch(opposite(args.no_uncommitted), "uncommitted", true),
-        untracked: s.switch(opposite(args.no_untracked), "untracked", true),
-        stashes: s.switch(opposite(args.no_stashes), "stashes", true),
+        push: s.switch(opposite(args.no_push), .Push, true),
+        pull: s.switch(opposite(args.no_pull), .Pull, true),
+        upstream: s.switch(opposite(args.no_upstream), .Upstream, true),
+        uncommitted: s.switch(opposite(args.no_uncommitted), .Uncommitted, true),
+        untracked: s.switch(opposite(args.no_untracked), .Untracked, true),
+        stashes: s.switch(opposite(args.no_stashes), .Stashes, true),
     }
     let style = Style {
-        color: s.switch(args.color, "color", std.sys.Stdio.is_tty(1)), json: args.json,
-        flatten: s.switch(args.flatten, "flatten", false), branch: s.switch(args.branch, "branch", false),
-        hide_ok: !s.switch(opposite(args.no_ok), "ok", true),
+        color: s.switch(args.color, .Color, std.sys.Stdio.is_tty(1)), json: args.json,
+        flatten: s.switch(args.flatten, .Flatten, false), branch: s.switch(args.branch, .Branch, false),
+        hide_ok: !s.switch(opposite(args.no_ok), .Ok, true),
     }
     let flags = ScanFlags {
         dirs: args.dirs.clone(), exclude: args.exclude.clone(), depth: args.depth, no_depth: args.no_depth,
@@ -174,7 +179,7 @@ priv fn run_status(args: StatusArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.
 
 priv fn run_remotes(args: RemotesArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
     let .Some(s) = user_settings(args.no_config) else { return 2 }
-    let style = Style { color: s.switch(args.color, "color", std.sys.Stdio.is_tty(1)), json: args.json }
+    let style = Style { color: s.switch(args.color, .Color, std.sys.Stdio.is_tty(1)), json: args.json }
     let flags = ScanFlags {
         dirs: args.dirs.clone(), exclude: args.exclude.clone(), depth: args.depth, no_depth: args.no_depth,
         warn: args.warn, no_stream: args.no_stream,

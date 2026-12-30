@@ -112,9 +112,28 @@ settings "warn = true"
 expect "settings apply to remotes" 0 "$R/plain: not a git repo" remotes "$R/plain"
 settings "ok = false"
 expect "ok = false with --json" 0 "" --json .
-settings "stream = false"
-expect "stream = false" 0 "local: ok"
-expect "--stream" 0 "local: ok" --stream
+# With two throttled fetches, streamed lines arrive at least 2 seconds apart, and held ones together.
+# Each run has its own home and repositories, since a fetch changes them, so all can run at once.
+# arrives LABEL together|apart SETTING ARGS...
+arrives(){
+  own="$R/arrives-$1"; how=$2; mkdir "$own"; printf '[mgitstatus]\n\t%s\n' "$3" > "$own/.gitconfig"; shift 3
+  cp -R "$C/clean" "$own/one"; cp -R "$C/clean" "$own/two"
+  got=$(HOME="$own" "$bin" -f --throttle 2 "$@" "$own/one" "$own/two" 2>/dev/null | {
+    read -r _; t1=$(date +%s); read -r _; t2=$(date +%s)
+    if [ $((t2 - t1)) -ge 2 ]; then echo apart; else echo together; fi
+  })
+  [ "$got" = "$how" ]
+}
+arrives 1 together "stream = false" & p1=$!
+arrives 2 apart "stream = false" --stream & p2=$!
+arrives 3 apart "stream = false" --no-config & p3=$!
+arrives 4 apart "stream = true" & p4=$!
+arrives 5 together "stream = true" --no-stream & p5=$!
+wait $p1 || fail "stream = false still streams"
+wait $p2 || fail "--stream does not beat stream = false"
+wait $p3 || fail "--no-config does not ignore stream = false"
+wait $p4 || fail "stream = true does not stream"
+wait $p5 || fail "--no-stream does not beat stream = true"
 
 # A terminal gets color unless it is turned off. script(1) takes its command differently on Linux.
 tty(){ if [ "$(uname)" = Darwin ]; then script -q /dev/null "$bin" "$@" </dev/null || true; else script -qec "$bin $*" /dev/null </dev/null || true; fi; }
@@ -136,4 +155,20 @@ git -C local config mgitstatus.ignore true
 expect "--no-config respects mgitstatus.ignore" 0 "" --no-config
 printf '[core]\n\texcludesFile = ~/ign\n' > "$HOME/.gitconfig"; echo n > "$HOME/ign"
 expect "--no-config respects the global gitignore" 0 "$C/new: ok" --no-config "$C/new"
-echo "ok: switches, color and --no-config"
+
+# A git that is missing, or too old for --show-scope, means no settings rather than no scan.
+settings "root = ~/Code"; mkdir "$R/oldgit" "$R/nogit"
+real=$(command -v git)
+printf '#!/bin/sh\ncase "$*" in *--show-scope*) echo "error: unknown option" >&2; exit 129;; esac\nexec "%s" "$@"\n' "$real" > "$R/oldgit/git"; chmod +x "$R/oldgit/git"
+real_path=$PATH
+PATH="$R/oldgit:$real_path"
+expect "an old git" 0 "$clean" "$C/clean"; errs "2.26"
+expect "an old git with --no-config" 0 "$clean" --no-config "$C/clean"; quiet
+PATH=$real_path
+code=0; PATH="$R/nogit" "$bin" --no-depth "$C/clean" > "$R/out" 2> "$R/err" || code=$?
+name="no git"; [ "$code" = 0 ] || fail "no git: exited $code: $(/bin/cat "$R/err")"
+
+"$bin" --help > "$R/out"; grep -q "^  remotes  List each repository's remotes" "$R/out" || fail "--help does not describe remotes"
+"$bin" remotes --help > "$R/out"; grep -q -e '--exclude' "$R/out" || fail "remotes --help leaves out --exclude"
+if grep -q -e '--no-push' "$R/out"; then fail "remotes --help lists a status flag"; fi
+echo "ok: switches, color, --no-config, old git and help"

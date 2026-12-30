@@ -246,24 +246,24 @@ test "scan settings from git config" {
     assert r.settings.roots == ["/home/me/Code", "/srv/git"]
     assert r.settings.excludes == ["/home/me/Code/old", "node_modules"]
     assert r.settings.depth == .Some(0)
-    assert r.settings.switch(.None, "branch", false)
-    assert !r.settings.switch(.None, "ok", true)
+    assert r.settings.switch(.None, .Branch, false)
+    assert !r.settings.switch(.None, .Ok, true)
 }
 
 test "a flag beats a setting, and a setting beats the default" {
     let s = parse_settings(from_user(["mgitstatus.push\nfalse"]), "/home/me").settings
-    assert s.switch(.Some(true), "push", false)
-    assert !s.switch(.None, "push", true)
-    assert s.switch(.None, "pull", true)
+    assert s.switch(.Some(true), .Push, false)
+    assert !s.switch(.None, .Push, true)
+    assert s.switch(.None, .Pull, true)
 }
 
 test "switch settings take git's spellings" {
     for v in ["\ntrue", "\nYES", "\non", "\n1", ""] {
-        assert parse_settings(from_user(["mgitstatus.warn$v"]), "").settings.switch(.None, "warn", false)
+        assert parse_settings(from_user(["mgitstatus.warn$v"]), "").settings.switch(.None, .Warn, false)
     }
     for v in ["\nfalse", "\nNo", "\noff", "\n0", "\n"] {
         let r = parse_settings(from_user(["mgitstatus.warn$v"]), "")
-        assert r.invalid.is_empty() && !r.settings.switch(.None, "warn", true)
+        assert r.invalid.is_empty() && !r.settings.switch(.None, .Warn, true)
     }
 }
 
@@ -274,7 +274,7 @@ test "settings from a repository's own config are left out" {
 }
 
 test "bad settings are reported by name" {
-    for entry in ["depth\nlots", "depth\n-1", "depth", "branch\nmaybe", "root\nCode", "root\n.", "root\n", "root", "exclude"] {
+    for entry in ["depth\nlots", "depth\n-1", "depth", "branch\nmaybe", "root\nCode", "root\n.", "root\n", "root", "exclude", "exclude\n~you/old"] {
         let r = parse_settings(from_user(["mgitstatus.$entry"]), "/home/me")
         assert r.invalid.len() == 1
         assert r.invalid[0].contains("mgitstatus.${entry.split("\n")[0]}")

@@ -25,7 +25,7 @@ blood build -o ./mgitstatus
 To keep the Go version available while you try this one, put it on your `PATH` under another name,
 such as `mgs`. Run `mgitstatus --help` for the flags.
 
-<!-- CLI flags from main.blood Args -->
+<!-- CLI flags from main.blood StatusArgs and RemotesArgs -->
 
 `--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
 more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
@@ -89,7 +89,8 @@ An invalid value stops the program with exit status 2. An unknown setting only p
 `root` that doesn't exist is reported like any missing directory.
 
 Settings come from the global and system git config, including files they include. The same keys in
-a repository's own config have no effect. The one setting for a single repository is
+a repository's own config have no effect. Reading settings needs git 2.26 or later. With an older
+git they are ignored, with a warning. The one setting for a single repository is
 `mgitstatus.ignore`, which leaves that repository out, even with `--no-config`:
 
 ```sh
@@ -100,11 +101,12 @@ git config mgitstatus.ignore true
 
 <!-- exit status of mgitstatus.main -->
 
-The exit status is 0 when every reported repository is ok. It is 1 when a scan directory cannot
+The exit status is 0 when every reported repository is ok. It is 1 when a scan root cannot
 be read, or when a repository has leftover work, a lock, or unsafe ownership. Repositories hidden
 with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the status. With
-`remotes`, leftover work is not checked, so only an unreadable directory or unsafe ownership
-gives 1. It is 2 when a flag or a setting is invalid, and nothing is scanned.
+`remotes`, leftover work is not checked, so only an unreadable scan root or unsafe ownership
+gives 1. It is 2 when a flag or a setting is invalid, or your git config
+can't be read, and nothing is scanned.
 
 When `--depth` stops the scan and some directories were not entered, a note is printed on stderr
 unless `--json` is set. The default depth is still 2.
