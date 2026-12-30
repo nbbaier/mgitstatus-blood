@@ -6,7 +6,14 @@ priv const VERSION: str = "mgitstatus 0.1.0 (Blood)"
 /// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
 @derive(cli.Command)
 @cli.Command(after_help: "Exit status is 0 when every reported repository is ok, and 1 when a scan directory cannot be read or a repository needs attention.")
-priv struct Args {
+priv enum Args {
+    @cli.Command(root: true) Status(StatusArgs)
+    @cli.Command(help: "List each repository's remotes instead of checking it") Remotes(RemotesArgs)
+}
+
+/// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
+@derive(cli.Command)
+priv struct StatusArgs {
     @cli.Command(short: "b", help: "Show the branch that is checked out") branch: bool,
     @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
     @cli.Command(short: "d", default: "2", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit)") depth: u64,
@@ -16,7 +23,6 @@ priv struct Args {
     @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
     @cli.Command(help: "Print one status per line") flatten: bool,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
-    @cli.Command(help: "List each repository's remotes instead of checking it") remotes: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
     @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
     @cli.Command(default: "0", value_name: "SEC", help: "With -f, fetch one repository at a time and wait this long before each") throttle: u64,
@@ -27,6 +33,35 @@ priv struct Args {
     @cli.Command(help: "Leave out 'Untracked files'") no_untracked: bool,
     @cli.Command(help: "Leave out the number of stashes") no_stashes: bool,
     @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: .)") dirs: Vec<str>,
+}
+
+/// Lists each repository's remotes, with the URL each is fetched from.
+@derive(cli.Command)
+priv struct RemotesArgs {
+    @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
+    @cli.Command(short: "d", default: "2", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit)") depth: u64,
+    @cli.Command(value_name: "PATH", help: "Skip this path, a matching name, or a glob, and everything under it") exclude: Vec<str>,
+    @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
+    @cli.Command(help: "Print one JSON object per repository") json: bool,
+    @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
+    @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
+    @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: .)") dirs: Vec<str>,
+}
+
+/// What to do with each repository found.
+priv enum Job {
+    Status { checks: Checks, global_ignore: str, throttle: u64 }
+    Remotes { rewrites: Vec<Rewrite> }
+}
+
+/// The parts of a run that both commands share.
+priv struct Scan {
+    dirs: Vec<str>
+    depth: Depth
+    exclude: Vec<str>
+    warn: bool
+    stream: bool
+    style: Style
 }
 
 /// Holds finished results until everything before them has been printed.
@@ -76,22 +111,60 @@ priv fn find_rewrites() -> Vec<Rewrite> needs { std.sys.Process } {
     }
 }
 
-priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
-    let style = Style {
-        color: args.color || std.sys.Stdio.is_tty(1), flatten: args.flatten, json: args.json,
-        branch: args.branch, hide_ok: args.no_ok,
-    }
+priv fn scan_depth(depth: u64, no_depth: bool) -> Depth {
+    if no_depth { .Within(0) } else if depth == 0 { .Unlimited } else { .Within(depth) }
+}
+
+priv fn run_status(args: StatusArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
     let checks = Checks {
         fetch: args.fetch, push: !args.no_push, pull: !args.no_pull, upstream: !args.no_upstream,
         uncommitted: !args.no_uncommitted, untracked: !args.no_untracked, stashes: !args.no_stashes,
     }
-    let depth: Depth = if args.no_depth { .Within(0) } else if args.depth == 0 { .Unlimited } else { .Within(args.depth) }
-    let roots: Vec<str> = if args.dirs.is_empty() { ["."] } else { args.dirs.clone() }
+    let scan = Scan {
+        dirs: args.dirs.clone(), depth: scan_depth(args.depth, args.no_depth), exclude: args.exclude.clone(),
+        warn: args.warn, stream: !args.no_stream,
+        style: Style {
+            color: args.color || std.sys.Stdio.is_tty(1), flatten: args.flatten, json: args.json,
+            branch: args.branch, hide_ok: args.no_ok,
+        },
+    }
+    let global_ignore = if args.no_untracked { "" } else { find_global_ignore() }
+    run(scan, .Status { checks: checks, global_ignore: global_ignore, throttle: args.throttle })
+}
+
+priv fn run_remotes(args: RemotesArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
+    let scan = Scan {
+        dirs: args.dirs.clone(), depth: scan_depth(args.depth, args.no_depth), exclude: args.exclude.clone(),
+        warn: args.warn, stream: !args.no_stream,
+        style: Style { color: args.color || std.sys.Stdio.is_tty(1), json: args.json },
+    }
+    run(scan, .Remotes { rewrites: find_rewrites() })
+}
+
+/// The text to print for the repository at `path`, and whether it needs attention.
+priv fn report(path: str, job: Job, style: Style) -> (str, bool) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, Owners } {
+    match job {
+        .Remotes { rewrites } => {
+            let list = list_remotes(path, rewrites)
+            (format_remotes(path, list, style), list is .Skipped(_))
+        },
+        .Status { checks, global_ignore, throttle } => {
+            if checks.fetch && throttle > 0 {
+                std.tasks.sleep(std.time.seconds(throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return ("", false) }
+            }
+            let outcome = check(path, checks, global_ignore)
+            (format_outcome(path, outcome, style), outcome.attention())
+        },
+    }
+}
+
+priv fn run(scan: Scan, job: Job) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
+    let roots: Vec<str> = if scan.dirs.is_empty() { ["."] } else { scan.dirs.clone() }
     let code = 0u8
     let found: Vec<Found> = []
     let unentered = 0u64
     for root in roots {
-        let more = find_dirs(root, depth, args.exclude) catch {
+        let more = find_dirs(root, scan.depth, scan.exclude) catch {
             std.sys.IoError { kind, .. } => {
                 std.sys.Stdio.eprintln("mgitstatus: $root: $kind")
                 code = 1
@@ -101,33 +174,22 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
         unentered += more.unentered
         for f in move more.found { found.push(f) }
     }
-    if !args.json && unentered > 0 && depth is .Within(n) && n > 0 {
+    if !scan.style.json && unentered > 0 && scan.depth is .Within(n) && n > 0 {
         let noun = if unentered == 1 { "directory" } else { "directories" }
         std.sys.Stdio.eprintln("mgitstatus: stopped at depth $n; $unentered $noun not entered")
     }
 
-    let global_ignore = if args.no_untracked || args.remotes { "" } else { find_global_ignore() }
-    let rewrites: Vec<Rewrite> = if args.remotes { find_rewrites() } else { [] }
-    let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: !args.no_stream })
+    let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: scan.stream })
     // A throttle is there to go easy on the remote, so those fetches run one at a time.
-    let width = if args.fetch && args.throttle > 0 { 1 } else { std.num.max(std.tasks.Tasks.width(), 1) }
+    let width = if job is .Status { checks, throttle, .. } && checks.fetch && throttle > 0 { 1 } else { std.num.max(std.tasks.Tasks.width(), 1) }
     std.tasks.for_n_unordered(found.len(), width) { i =>
         let path = found[i].path.clone()
-        let text = ""
-        let attention = false
-        if found[i].is_repo && args.remotes {
-            let list = list_remotes(path, rewrites)
-            attention = list is .Skipped(_)
-            text = format_remotes(path, list, style)
-        } else if found[i].is_repo {
-            if args.fetch && args.throttle > 0 {
-                std.tasks.sleep(std.time.seconds(args.throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return }
-            }
-            let outcome = check(path, checks, global_ignore)
-            attention = outcome.attention()
-            text = format_outcome(path, outcome, style)
-        } else if args.warn && path != "." {
-            text = format_not_a_repo(path, style)
+        let (text, attention) = if found[i].is_repo {
+            report(path, job, scan.style)
+        } else if scan.warn && path != "." {
+            (format_not_a_repo(path, scan.style), false)
+        } else {
+            ("", false)
         }
         printer.with { mut p => p.add(i, text, attention) }
     }
@@ -141,6 +203,9 @@ pub fn main() -> u8 {
         let args = cli.parse_versioned<Args>("mgitstatus", VERSION, std.os.args()) catch {
             e => return cli.report(e)
         }
-        run(args)
+        match args {
+            .Status(a) => run_status(a),
+            .Remotes(a) => run_remotes(a),
+        }
     }
 }
