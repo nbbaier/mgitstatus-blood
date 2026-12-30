@@ -229,3 +229,57 @@ test "remotes output" {
     assert format_remotes("a", .Hidden, Style {}) == ""
     assert format_remotes("a", .Skipped(.UnsafeOwner), Style {}) == "a: Unsafe ownership, owned by someone else. Skipping.\n"
 }
+
+/// `git config --show-scope -z` output for user-wide settings, each `key LF value` or a bare `key`.
+priv fn from_user(entries: Vec<str>) -> str {
+    let out = ""
+    for e in entries { out.push("global\0$e\0") }
+    out
+}
+
+test "scan settings from git config" {
+    let r = parse_settings(from_user([
+        "mgitstatus.root\n~/Code", "mgitstatus.root\n/srv/git", "mgitstatus.exclude\n~/Code/old", "mgitstatus.exclude\nnode_modules",
+        "mgitstatus.depth\n3", "mgitstatus.depth\n0", "mgitstatus.branch\ntrue", "mgitstatus.ok\noff", "mgitstatus.ignore\ntrue",
+    ]), "/home/me")
+    assert r.invalid.is_empty() && r.unknown.is_empty()
+    assert r.settings.roots == ["/home/me/Code", "/srv/git"]
+    assert r.settings.excludes == ["/home/me/Code/old", "node_modules"]
+    assert r.settings.depth == .Some(0)
+    assert r.settings.switch(.None, "branch", false)
+    assert !r.settings.switch(.None, "ok", true)
+}
+
+test "a flag beats a setting, and a setting beats the default" {
+    let s = parse_settings(from_user(["mgitstatus.push\nfalse"]), "/home/me").settings
+    assert s.switch(.Some(true), "push", false)
+    assert !s.switch(.None, "push", true)
+    assert s.switch(.None, "pull", true)
+}
+
+test "switch settings take git's spellings" {
+    for v in ["\ntrue", "\nYES", "\non", "\n1", ""] {
+        assert parse_settings(from_user(["mgitstatus.warn$v"]), "").settings.switch(.None, "warn", false)
+    }
+    for v in ["\nfalse", "\nNo", "\noff", "\n0", "\n"] {
+        let r = parse_settings(from_user(["mgitstatus.warn$v"]), "")
+        assert r.invalid.is_empty() && !r.settings.switch(.None, "warn", true)
+    }
+}
+
+test "settings from a repository's own config are left out" {
+    let r = parse_settings("local\0mgitstatus.depth\n9\0worktree\0mgitstatus.brnch\n1\0system\0mgitstatus.depth\n4\0", "")
+    assert r.settings.depth == .Some(4)
+    assert r.unknown.is_empty()
+}
+
+test "bad settings are reported by name" {
+    for entry in ["depth\nlots", "depth\n-1", "depth", "branch\nmaybe", "root\nCode", "root\n.", "root\n", "root", "exclude"] {
+        let r = parse_settings(from_user(["mgitstatus.$entry"]), "/home/me")
+        assert r.invalid.len() == 1
+        assert r.invalid[0].contains("mgitstatus.${entry.split("\n")[0]}")
+    }
+    let r = parse_settings(from_user(["mgitstatus.brnch\ntrue", "mgitstatus.json\ntrue", "mgitstatus.a.b\n1"]), "")
+    assert r.invalid.is_empty()
+    assert r.unknown == ["mgitstatus.brnch", "mgitstatus.json", "mgitstatus.a.b"]
+}

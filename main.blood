@@ -5,7 +5,7 @@ priv const VERSION: str = "mgitstatus 0.1.0 (Blood)"
 
 /// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
 @derive(cli.Command)
-@cli.Command(after_help: "Exit status is 0 when every reported repository is ok, and 1 when a scan directory cannot be read or a repository needs attention.")
+@cli.Command(after_help: "Exit status is 0 when every reported repository is ok, and 1 when a scan directory cannot be read or a repository needs attention. It is 2 when a flag or setting is invalid.\n\nMost flags can be set in your git config, under [mgitstatus]. Every --no-X flag for such a setting has an opposite, such as --ok for --no-ok, to undo it for one run.")
 priv enum Args {
     @cli.Command(root: true) Status(StatusArgs)
     @cli.Command(help: "List each repository's remotes instead of checking it") Remotes(RemotesArgs)
@@ -14,38 +14,40 @@ priv enum Args {
 /// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
 @derive(cli.Command)
 priv struct StatusArgs {
-    @cli.Command(short: "b", help: "Show the branch that is checked out") branch: bool,
-    @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
-    @cli.Command(short: "d", default: "2", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit)") depth: u64,
+    @cli.Command(short: "b", negatable: true, help: "Show the branch that is checked out") branch: Option<bool>,
+    @cli.Command(short: "c", negatable: true, help: "Color the output, or never do (default: only in a terminal)") color: Option<bool>,
+    @cli.Command(short: "d", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit) [default: 2]") depth: Option<u64>,
     @cli.Command(value_name: "PATH", help: "Skip this path, a matching name, or a glob, and everything under it") exclude: Vec<str>,
-    @cli.Command(short: "e", long: "no-ok", help: "Leave out repositories that are ok") no_ok: bool,
+    @cli.Command(short: "e", long: "no-ok", negate: "--ok", help: "Leave out repositories that are ok") no_ok: Option<bool>,
     @cli.Command(short: "f", help: "Run 'git fetch' in each repository first (slow)") fetch: bool,
-    @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
-    @cli.Command(help: "Print one status per line") flatten: bool,
+    @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories") warn: Option<bool>,
+    @cli.Command(negatable: true, help: "Print one status per line") flatten: Option<bool>,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
-    @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
+    @cli.Command(negate: "--stream", help: "Print everything at the end instead of as it is ready") no_stream: Option<bool>,
     @cli.Command(default: "0", value_name: "SEC", help: "With -f, fetch one repository at a time and wait this long before each") throttle: u64,
-    @cli.Command(help: "Leave out 'Needs push'") no_push: bool,
-    @cli.Command(help: "Leave out 'Needs pull'") no_pull: bool,
-    @cli.Command(help: "Leave out 'Needs upstream'") no_upstream: bool,
-    @cli.Command(help: "Leave out 'Uncommitted changes'") no_uncommitted: bool,
-    @cli.Command(help: "Leave out 'Untracked files'") no_untracked: bool,
-    @cli.Command(help: "Leave out the number of stashes") no_stashes: bool,
-    @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: .)") dirs: Vec<str>,
+    @cli.Command(negate: "--push", help: "Leave out 'Needs push'") no_push: Option<bool>,
+    @cli.Command(negate: "--pull", help: "Leave out 'Needs pull'") no_pull: Option<bool>,
+    @cli.Command(negate: "--upstream", help: "Leave out 'Needs upstream'") no_upstream: Option<bool>,
+    @cli.Command(negate: "--uncommitted", help: "Leave out 'Uncommitted changes'") no_uncommitted: Option<bool>,
+    @cli.Command(negate: "--untracked", help: "Leave out 'Untracked files'") no_untracked: Option<bool>,
+    @cli.Command(negate: "--stashes", help: "Leave out the number of stashes") no_stashes: Option<bool>,
+    @cli.Command(help: "Ignore the settings in your git config") no_config: bool,
+    @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: mgitstatus.root in your git config, or .)") dirs: Vec<str>,
 }
 
 /// Lists each repository's remotes, with the URL each is fetched from.
 @derive(cli.Command)
 priv struct RemotesArgs {
-    @cli.Command(short: "c", help: "Keep colors when piping") color: bool,
-    @cli.Command(short: "d", default: "2", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit)") depth: u64,
+    @cli.Command(short: "c", negatable: true, help: "Color the output, or never do (default: only in a terminal)") color: Option<bool>,
+    @cli.Command(short: "d", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit) [default: 2]") depth: Option<u64>,
     @cli.Command(value_name: "PATH", help: "Skip this path, a matching name, or a glob, and everything under it") exclude: Vec<str>,
-    @cli.Command(short: "w", help: "Warn about directories that are not Git repositories") warn: bool,
+    @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories") warn: Option<bool>,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
-    @cli.Command(help: "Print everything at the end instead of as it is ready") no_stream: bool,
-    @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: .)") dirs: Vec<str>,
+    @cli.Command(negate: "--stream", help: "Print everything at the end instead of as it is ready") no_stream: Option<bool>,
+    @cli.Command(help: "Ignore the settings in your git config") no_config: bool,
+    @cli.Command(positional: true, value_name: "DIR", help: "Directories to scan (default: mgitstatus.root in your git config, or .)") dirs: Vec<str>,
 }
 
 /// What to do with each repository found.
@@ -56,7 +58,7 @@ priv enum Job {
 
 /// The parts of a run that both commands share.
 priv struct Scan {
-    dirs: Vec<str>
+    roots: Vec<str>
     depth: Depth
     exclude: Vec<str>
     warn: bool
@@ -111,34 +113,73 @@ priv fn find_rewrites() -> Vec<Rewrite> needs { std.sys.Process } {
     }
 }
 
-priv fn scan_depth(depth: u64, no_depth: bool) -> Depth {
-    if no_depth { .Within(0) } else if depth == 0 { .Unlimited } else { .Within(depth) }
+/// The opposite of a `--no-` flag.
+priv fn opposite(flag: Option<bool>) -> Option<bool> {
+    if flag is .Some(on) { .Some(!on) } else { .None }
+}
+
+/// The flags that both commands take.
+priv struct ScanFlags {
+    dirs: Vec<str>
+    exclude: Vec<str>
+    depth: Option<u64>
+    no_depth: bool
+    warn: Option<bool>
+    no_stream: Option<bool>
+}
+
+/// Fills in what the command line left open from the settings, and then from the defaults.
+priv fn plan(flags: ScanFlags, settings: Settings, style: Style) -> Scan {
+    let roots = if !flags.dirs.is_empty() { flags.dirs.clone() } else { settings.roots.clone() }
+    if roots.is_empty() { roots.push(".") }
+    let exclude = settings.excludes.clone()
+    for e in flags.exclude { exclude.push(e.clone()) }
+    let depth = flags.depth ?? settings.depth ?? 2
+    Scan {
+        roots: roots, exclude: exclude,
+        depth: if flags.no_depth { .Within(0) } else if depth == 0 { .Unlimited } else { .Within(depth) },
+        warn: settings.switch(flags.warn, "warn", false),
+        stream: settings.switch(opposite(flags.no_stream), "stream", true),
+        style: style,
+    }
+}
+
+priv fn user_settings(no_config: bool) -> Option<Settings> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if no_config { .Some(Settings.empty()) } else { read_settings() }
 }
 
 priv fn run_status(args: StatusArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
+    let .Some(s) = user_settings(args.no_config) else { return 2 }
     let checks = Checks {
-        fetch: args.fetch, push: !args.no_push, pull: !args.no_pull, upstream: !args.no_upstream,
-        uncommitted: !args.no_uncommitted, untracked: !args.no_untracked, stashes: !args.no_stashes,
+        fetch: args.fetch,
+        push: s.switch(opposite(args.no_push), "push", true),
+        pull: s.switch(opposite(args.no_pull), "pull", true),
+        upstream: s.switch(opposite(args.no_upstream), "upstream", true),
+        uncommitted: s.switch(opposite(args.no_uncommitted), "uncommitted", true),
+        untracked: s.switch(opposite(args.no_untracked), "untracked", true),
+        stashes: s.switch(opposite(args.no_stashes), "stashes", true),
     }
-    let scan = Scan {
-        dirs: args.dirs.clone(), depth: scan_depth(args.depth, args.no_depth), exclude: args.exclude.clone(),
-        warn: args.warn, stream: !args.no_stream,
-        style: Style {
-            color: args.color || std.sys.Stdio.is_tty(1), flatten: args.flatten, json: args.json,
-            branch: args.branch, hide_ok: args.no_ok,
-        },
+    let style = Style {
+        color: s.switch(args.color, "color", std.sys.Stdio.is_tty(1)), json: args.json,
+        flatten: s.switch(args.flatten, "flatten", false), branch: s.switch(args.branch, "branch", false),
+        hide_ok: !s.switch(opposite(args.no_ok), "ok", true),
     }
-    let global_ignore = if args.no_untracked { "" } else { find_global_ignore() }
-    run(scan, .Status { checks: checks, global_ignore: global_ignore, throttle: args.throttle })
+    let flags = ScanFlags {
+        dirs: args.dirs.clone(), exclude: args.exclude.clone(), depth: args.depth, no_depth: args.no_depth,
+        warn: args.warn, no_stream: args.no_stream,
+    }
+    let global_ignore = if checks.untracked { find_global_ignore() } else { "" }
+    run(plan(flags, s, style), .Status { checks: checks, global_ignore: global_ignore, throttle: args.throttle })
 }
 
-priv fn run_remotes(args: RemotesArgs) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
-    let scan = Scan {
-        dirs: args.dirs.clone(), depth: scan_depth(args.depth, args.no_depth), exclude: args.exclude.clone(),
-        warn: args.warn, stream: !args.no_stream,
-        style: Style { color: args.color || std.sys.Stdio.is_tty(1), json: args.json },
+priv fn run_remotes(args: RemotesArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
+    let .Some(s) = user_settings(args.no_config) else { return 2 }
+    let style = Style { color: s.switch(args.color, "color", std.sys.Stdio.is_tty(1)), json: args.json }
+    let flags = ScanFlags {
+        dirs: args.dirs.clone(), exclude: args.exclude.clone(), depth: args.depth, no_depth: args.no_depth,
+        warn: args.warn, no_stream: args.no_stream,
     }
-    run(scan, .Remotes { rewrites: find_rewrites() })
+    run(plan(flags, s, style), .Remotes { rewrites: find_rewrites() })
 }
 
 /// The text to print for the repository at `path`, and whether it needs attention.
@@ -159,11 +200,10 @@ priv fn report(path: str, job: Job, style: Style) -> (str, bool) needs { std.sys
 }
 
 priv fn run(scan: Scan, job: Job) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, Owners } {
-    let roots: Vec<str> = if scan.dirs.is_empty() { ["."] } else { scan.dirs.clone() }
     let code = 0u8
     let found: Vec<Found> = []
     let unentered = 0u64
-    for root in roots {
+    for root in scan.roots {
         let more = find_dirs(root, scan.depth, scan.exclude) catch {
             std.sys.IoError { kind, .. } => {
                 std.sys.Stdio.eprintln("mgitstatus: $root: $kind")

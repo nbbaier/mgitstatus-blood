@@ -3,7 +3,7 @@
 Shows uncommitted, untracked and unpushed work across many Git repositories. This is a
 [Blood](https://github.com/anomalyco/blood) rewrite of the Go
 [mgitstatus](https://github.com/nbbaier/mgitstatus), with the same output and the same flags,
-plus `--exclude` and a `remotes` subcommand.
+plus `--exclude`, a `remotes` subcommand and [settings](#settings).
 
 ```
 $ mgitstatus ~/Code
@@ -48,13 +48,63 @@ applied. With `--json`, each repository is one object with `path` and a `remotes
 go after `remotes`. Flags that only affect the status report, such as `--no-push`, are not
 accepted. To scan a directory called `remotes`, write `mgitstatus ./remotes`.
 
+## Settings
+
+Scan roots, excludes and default flags can be set under `[mgitstatus]` in your global git config,
+usually `~/.gitconfig`:
+
+```ini
+[mgitstatus]
+    root = ~/Code
+    root = ~/work
+    exclude = node_modules
+    depth = 3
+    branch = true
+    ok = false
+```
+
+With this, plain `mgitstatus` scans `~/Code` and `~/work` from any directory, and
+`mgitstatus .` scans the current one.
+
+| Setting | Value | Flags |
+|---|---|---|
+| `root` | A full path, or one that starts with `~/`. Repeat it for more. | `DIR` |
+| `exclude` | The same as `--exclude`, and `~/` works. Repeat it for more. | `--exclude` |
+| `depth` | A number, with 0 for no limit | `--depth` |
+| `branch`, `color`, `flatten`, `warn` | `true` or `false` | `--branch` / `--no-branch`, and so on |
+| `ok`, `push`, `pull`, `upstream`, `uncommitted`, `untracked`, `stashes`, `stream` | `true` or `false` | `--ok` / `--no-ok`, and so on |
+
+Flags win over settings, and settings win over the built-in defaults. When a flag and its opposite
+are both given, the last one wins. Two settings combine with the command line differently:
+
+- Naming a directory replaces every `root`.
+- `--exclude` adds to the `exclude` settings.
+
+`color = true` always colors, `color = false` never does, and without either, color is only for a
+terminal. `--no-depth` works whatever `depth` is set to. `--json`, `--fetch`, `--throttle` and
+`--no-depth` have no setting. Settings apply to `--json` and `mgitstatus remotes` too, so scripts
+that need fixed output should pass `--no-config`, which ignores all of the above.
+
+An invalid value stops the program with exit status 2. An unknown setting only prints a warning. A
+`root` that doesn't exist is reported like any missing directory.
+
+Settings come from the global and system git config, including files they include. The same keys in
+a repository's own config have no effect. The one setting for a single repository is
+`mgitstatus.ignore`, which leaves that repository out, even with `--no-config`:
+
+```sh
+git config mgitstatus.ignore true
+```
+
+## Exit status
+
 <!-- exit status of mgitstatus.main -->
 
 The exit status is 0 when every reported repository is ok. It is 1 when a scan directory cannot
 be read, or when a repository has leftover work, a lock, or unsafe ownership. Repositories hidden
 with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the status. With
 `remotes`, leftover work is not checked, so only an unreadable directory or unsafe ownership
-gives 1.
+gives 1. It is 2 when a flag or a setting is invalid, and nothing is scanned.
 
 When `--depth` stops the scan and some directories were not entered, a note is printed on stderr
 unless `--json` is set. The default depth is still 2.
@@ -64,7 +114,8 @@ unless `--json` is set. The default depth is still 2.
 The Go version runs `git` many times for each repository. This one reads refs, commits, the index
 and ignore files itself, through Blood's `git` and `walk` packages. It runs `git`:
 
-- once at the start, to find your global ignore file, or for `remotes` your `insteadOf` rules
+- at the start, to read your settings
+- once more at the start, to find your global ignore file, or for `remotes` your `insteadOf` rules
 - to fetch, with `-f`
 - to confirm that an edited file really changed, since clean filters such as git-crypt can make an
   untouched file look edited
@@ -88,6 +139,8 @@ It never writes to a repository, except when you ask it to fetch.
 - Flags may come after directories.
 - `--exclude PATH` skips a path, a matching directory name, or a glob, and everything under it.
 - `mgitstatus remotes` lists remotes instead of statuses.
+- Scan roots, excludes and default flags can be set in your git config.
+- `--no-color` turns color off in a terminal too.
 - Linked worktrees and submodule checkouts are reported. Their `.git` is a file, so the Go
   version skips them.
 
@@ -95,8 +148,10 @@ It never writes to a repository, except when you ask it to fetch.
 
 ```sh
 blood check && blood lint && blood test
-tests/run.sh    # needs git and a built ./mgitstatus
+tests/run.sh       # needs git and a built ./mgitstatus
+tests/config.sh    # the same, for settings
 ```
 
 `tests/run.sh` builds a small repository for each situation, including a linked worktree, and
-compares the output with `tests/expected.txt`.
+compares the output with `tests/expected.txt`. `tests/config.sh` runs with a throwaway global git
+config.

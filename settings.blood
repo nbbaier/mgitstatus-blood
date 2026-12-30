@@ -1,0 +1,121 @@
+/// Defaults for a scan, read from `[mgitstatus]` in the user's git config.
+namespace mgitstatus
+
+/// The on/off settings. Each is a long flag without its `no-`.
+priv fn is_switch(name: str) -> bool {
+    for known in [
+        "branch", "color", "ok", "warn", "flatten", "stream", "push", "pull", "upstream", "uncommitted", "untracked", "stashes",
+    ] {
+        if name == known { return true }
+    }
+    false
+}
+
+pub struct Settings {
+    pub roots: Vec<str>
+    pub excludes: Vec<str>
+    pub depth: Option<u64>
+    priv switches: Map<str, bool>
+}
+
+pub struct SettingsRead {
+    pub settings: Settings
+    /// One message for each value that can't be used.
+    pub invalid: Vec<str>
+    /// Keys that mean nothing here.
+    pub unknown: Vec<str>
+}
+
+pub fn Settings.empty() -> Settings {
+    Settings { roots: [], excludes: [], depth: .None, switches: Map.new() }
+}
+
+/// `flag` when it was given, or else the setting `name`, or else `default`.
+pub fn Settings.switch(s: Settings, flag: Option<bool>, name: str, default: bool) -> bool {
+    flag ?? s.switches.get_cloned(name) ?? default
+}
+
+/// A boolean as git spells it. `.None` is a key without `=`, which is on.
+priv fn parse_switch(value: Option<str>) -> Option<bool> {
+    let .Some(raw) = value else { return .Some(true) }
+    let v = std.text.lower(raw)
+    if v == "true" || v == "yes" || v == "on" { return .Some(true) }
+    if v == "false" || v == "no" || v == "off" || v.is_empty() { return .Some(false) }
+    let n = std.num.parse_i64(v) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some(n != 0)
+}
+
+priv fn expand_home(path: str, home: str) -> str {
+    if home.is_empty() { return path.clone() }
+    if path == "~" { return home.clone() }
+    if path.starts_with("~/") { std.path.join(home, path[2..path.len()].clone()) } else { path.clone() }
+}
+
+/// Reads `git config --show-scope -z --get-regexp '^mgitstatus\.'` output: `scope NUL key LF value
+/// NUL` for each setting, without the `LF value` when the key has no `=`.
+pub fn parse_settings(text: str, home: str) -> SettingsRead {
+    let s = Settings.empty()
+    let invalid: Vec<str> = []
+    let unknown: Vec<str> = []
+    let items = text.split("\0")
+    let i: u64 = 0
+    while i + 1 < items.len() {
+        let scope = items[i].clone()
+        let item = items[i + 1].clone()
+        i += 2
+        // With GIT_DIR set, git reads that repository's config wherever it runs.
+        if scope == "local" || scope == "worktree" { continue }
+        let cut = item.find("\n") catch { NotFound { .. } => item.len() }
+        let key = item[0..cut].clone()
+        let value: Option<str> = if cut < item.len() { .Some(item[cut + 1..item.len()].clone()) } else { .None }
+        let given = value ?? ""
+        let name = if key.starts_with("mgitstatus.") { key["mgitstatus.".len()..key.len()].clone() } else { key.clone() }
+        if name == "ignore" {
+            // Belongs to single repositories, and is read with each one.
+            continue
+        } else if name == "root" {
+            let path = expand_home(given, home)
+            if std.path.is_abs(path) { s.roots.push(path) } else { invalid.push(complain(key, given, "a full path, or one that starts with ~/")) }
+        } else if name == "exclude" {
+            if given.is_empty() { invalid.push(complain(key, given, "a path, a name or a glob")) } else { s.excludes.push(expand_home(given, home)) }
+        } else if name == "depth" {
+            let n = std.num.parse_u64(given) catch {
+                std.Malformed { .. } | std.Overflow { .. } => {
+                    invalid.push(complain(key, given, "a number, with 0 for no limit"))
+                    continue
+                }
+            }
+            s.depth = .Some(n)
+        } else if is_switch(name) {
+            if parse_switch(value) is .Some(on) { s.switches.insert(name, on) } else { invalid.push(complain(key, given, "true or false")) }
+        } else {
+            unknown.push(key)
+        }
+    }
+    SettingsRead { settings: s, invalid: invalid, unknown: unknown }
+}
+
+priv fn complain(key: str, value: str, expected: str) -> str {
+    "invalid value '$value' for $key in git config: expected $expected"
+}
+
+/// The user's scan settings, or `.None` when they can't be used, after saying why on stderr. A
+/// missing `git` means no settings.
+pub fn read_settings() -> Option<Settings> needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = "/"
+    for a in ["config", "--show-scope", "-z", "--get-regexp", "^mgitstatus\\."] { cmd.args.push(a.clone()) }
+    let text = try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.IoError { .. } => return .Some(Settings.empty()),
+        std.sys.Nonzero { output } => {
+            // 1 means that nothing matched.
+            if output.status is .Code { code } && code == 1 { return .Some(Settings.empty()) }
+            std.sys.Stdio.eprintln("mgitstatus: can't read git config: ${output.stderr.trim()}")
+            return .None
+        },
+    }
+    let read = parse_settings(text, std.sys.Env.var("HOME") ?? "")
+    for key in read.unknown { std.sys.Stdio.eprintln("mgitstatus: unknown setting $key in git config") }
+    for message in read.invalid { std.sys.Stdio.eprintln("mgitstatus: $message") }
+    if read.invalid.is_empty() { .Some(read.settings) } else { .None }
+}
