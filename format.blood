@@ -22,8 +22,8 @@ pub struct Style {
 // Fields are in the order the Go version prints them.
 @derive(std.Json)
 priv struct StatusRow {
-    branch: str, needs_pull: Vec<str>, needs_push: Vec<str>, needs_upstream: Vec<str>, ok: bool,
-    path: str, stashes: u64, uncommitted: bool, untracked: bool,
+    branch: str, conflicts: bool, needs_pull: Vec<str>, needs_push: Vec<str>, needs_upstream: Vec<str>, ok: bool,
+    operation: Option<str>, path: str, stashes: u64, uncommitted: bool, untracked: bool,
 }
 
 @derive(std.Json)
@@ -61,11 +61,20 @@ priv fn format_problem(path: str, problem: Problem, style: Style) -> str {
     if style.json { error_row(path, code) } else { "$path: ${paint(style, color, text)}\n" }
 }
 
+priv fn operation_name(op: Operation) -> Option<str> {
+    match op {
+        .None => .None,
+        .Merge => .Some("merge"),
+        .Rebase => .Some("rebase"),
+        .CherryPick => .Some("cherry-pick"),
+    }
+}
+
 priv fn format_status(path: str, s: Status, style: Style) -> str {
     if s.ok() && style.hide_ok { return "" }
     if style.json {
         let row = StatusRow {
-            branch: s.branch.clone(), needs_pull: s.needs_pull.clone(), needs_push: s.needs_push.clone(),
+            branch: s.branch.clone(), conflicts: s.conflicts, operation: operation_name(s.operation), needs_pull: s.needs_pull.clone(), needs_push: s.needs_push.clone(),
             needs_upstream: s.needs_upstream.clone(), ok: s.ok(), path: path.clone(),
             stashes: s.stashes, uncommitted: s.uncommitted, untracked: s.untracked,
         }
@@ -78,6 +87,14 @@ priv fn format_status(path: str, s: Status, style: Style) -> str {
     if s.uncommitted { parts.push(paint(style, RED, "Uncommitted changes")) }
     if s.untracked { parts.push(paint(style, CYAN, "Untracked files")) }
     if s.stashes > 0 { parts.push(paint(style, YELLOW, "${s.stashes} stashes")) }
+    let unfinished = match s.operation {
+        .None => "",
+        .Merge => "Merge in progress",
+        .Rebase => "Rebase in progress",
+        .CherryPick => "Cherry-pick in progress",
+    }
+    if !unfinished.is_empty() { parts.push(paint(style, PURPLE, unfinished)) }
+    if s.conflicts { parts.push(paint(style, RED, "Conflicts")) }
     if parts.is_empty() { parts.push(paint(style, GREEN, "ok")) }
 
     let label = if (style.branch || s.branch_is_notable()) && !s.branch.is_empty() { "$path (${s.branch})" } else { path.clone() }

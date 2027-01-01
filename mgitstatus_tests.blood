@@ -69,6 +69,29 @@ test "porcelain status" {
     assert !c.untracked && !c.uncommitted
 }
 
+test "porcelain status marks conflicts" {
+    for code in ["DD", "AU", "UD", "UA", "DU", "AA", "UU"] {
+        let found = parse_changes("$code a.txt\n")
+        assert found.conflicts && found.uncommitted
+    }
+    assert !parse_changes("M  a.txt\nA  b.txt\n D c.txt\n?? UU\n").conflicts
+}
+
+test "an unfinished operation is leftover work with its own label" {
+    let stopped = Outcome.Checked(Status { operation: .Rebase, ..Status.empty() })
+    assert stopped.attention()
+    assert format_outcome("a", stopped, Style {}) == "a: Rebase in progress\n"
+    assert format_outcome("a", stopped, Style { hide_ok: true }) == "a: Rebase in progress\n"
+    let merging = Outcome.Checked(Status { stashes: 1, uncommitted: true, operation: .Merge, conflicts: true, ..Status.empty() })
+    assert format_outcome("a", merging, Style {}) == "a: Uncommitted changes 1 stashes Merge in progress Conflicts\n"
+    assert format_outcome("a", merging, Style { flatten: true })
+        == "a: Uncommitted changes\na: 1 stashes\na: Merge in progress\na: Conflicts\n"
+    let picking = Outcome.Checked(Status { operation: .CherryPick, ..Status.empty() })
+    assert format_outcome("a", picking, Style {}) == "a: Cherry-pick in progress\n"
+    assert format_outcome("a", picking, Style { json: true })
+        == "{\"branch\":\"\",\"conflicts\":false,\"needs_pull\":[],\"needs_push\":[],\"needs_upstream\":[],\"ok\":false,\"operation\":\"cherry-pick\",\"path\":\"a\",\"stashes\":0,\"uncommitted\":false,\"untracked\":false}\n"
+}
+
 priv fn busy() -> Outcome {
     .Checked(Status { branch: "main", needs_push: ["main", "dev"], stashes: 2, untracked: true, ..Status.empty() })
 }
@@ -110,7 +133,7 @@ test "only hidden and ok repositories leave the exit status alone" {
 
 test "json output matches the Go version" {
     assert format_outcome("a", busy(), Style { json: true })
-        == "{\"branch\":\"main\",\"needs_pull\":[],\"needs_push\":[\"main\",\"dev\"],\"needs_upstream\":[],\"ok\":false,\"path\":\"a\",\"stashes\":2,\"uncommitted\":false,\"untracked\":true}\n"
+        == "{\"branch\":\"main\",\"conflicts\":false,\"needs_pull\":[],\"needs_push\":[\"main\",\"dev\"],\"needs_upstream\":[],\"ok\":false,\"operation\":null,\"path\":\"a\",\"stashes\":2,\"uncommitted\":false,\"untracked\":true}\n"
     assert format_outcome("a", .Skipped(.UnsafeOwner), Style { json: true }) == "{\"error\":\"unsafe_ownership\",\"path\":\"a\"}\n"
 }
 

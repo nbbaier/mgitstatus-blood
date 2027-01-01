@@ -5,7 +5,7 @@ ahead (main): Needs push (main)
 behind (main): Needs pull (main)
 brokengit: Uncommitted changes
 clean (main): ok
-conflict (main): Needs push (main) Needs upstream (o) Uncommitted changes
+conflict (main): Needs push (main) Needs upstream (o) Uncommitted changes Merge in progress Conflicts
 crlf (main): ok
 deleted (main): Uncommitted changes
 detached (HEAD): ok

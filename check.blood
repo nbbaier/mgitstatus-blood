@@ -5,6 +5,10 @@ namespace mgitstatus
 @derive(Eq, Show, Copy)
 pub enum Problem { Locked, UnsafeOwner }
 
+/// Something git stopped half way through and is waiting for the user to finish.
+@derive(Eq, Show, Copy)
+pub enum Operation { None, Merge, Rebase, CherryPick }
+
 @derive(Eq, Show)
 pub struct Status {
     pub branch: str = ""
@@ -16,13 +20,16 @@ pub struct Status {
     pub uncommitted: bool = false
     pub untracked: bool = false
     pub stashes: u64 = 0
+    pub operation: Operation = .None
+    /// The index has unmerged paths.
+    pub conflicts: bool = false
 }
 
 pub fn Status.empty() -> Status { Status { needs_push: [], needs_pull: [], needs_upstream: [] } }
 
 pub fn Status.ok(s: Status) -> bool {
     s.needs_push.is_empty() && s.needs_pull.is_empty() && s.needs_upstream.is_empty()
-        && !s.uncommitted && !s.untracked && s.stashes == 0
+        && !s.uncommitted && !s.untracked && s.stashes == 0 && s.operation is .None && !s.conflicts
 }
 
 /// Whether to show the branch even when branches weren't asked for: HEAD is detached, or on a
@@ -148,7 +155,29 @@ pub fn check(
     try { read_worktree(path, loc.git_dir, repo, checks, global_ignore, mut status)? } catch {
         Unreadable { .. } => worktree_from_git(path, loc.git_dir, checks, mut status),
     }
+    // An unfinished operation is uncommitted work, so that check covers it.
+    if checks.uncommitted { status.operation = find_operation(path, loc.git_dir, in_process) }
     .Checked(status)
+}
+
+priv fn has(git_dir: str, name: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(std.path.join(git_dir, name)) ?? false
+}
+
+/// What `git_dir`, a worktree's own git dir, says is unfinished. A stopped rebase can leave the
+/// marks of a merge or cherry-pick behind, so it is looked for first.
+priv fn find_operation(path: str, git_dir: str, in_process: bool) -> Operation needs { std.sys.Fs, std.sys.Process } {
+    // `git am` shares `rebase-apply` and marks it with `applying`.
+    if has(git_dir, "rebase-merge") || (has(git_dir, "rebase-apply") && !has(git_dir, "rebase-apply/applying")) {
+        return .Rebase
+    }
+    if has(git_dir, "MERGE_HEAD") { return .Merge }
+    if has(git_dir, "CHERRY_PICK_HEAD") { return .CherryPick }
+    // Reftable keeps `CHERRY_PICK_HEAD` with the other refs, not as a file.
+    if !in_process && git_output(path, git_dir, ["rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"]) is .Some(_) {
+        return .CherryPick
+    }
+    .None
 }
 
 /// Opens the repository at `path`. `git.open` also searches the parents, so a damaged `.git`
@@ -288,14 +317,17 @@ priv fn read_worktree(
     let .Some(r) = repo else { fail Unreadable {} }
     let edits: Edits = .None
     let untracked = false
+    let conflicts = false
     try {
         let ix = git.index.read_with(r.git_dir, git.index.Options.all_with_oids())?
+        conflicts = checks.uncommitted && ix.has_conflicts()
         // Whether a submodule changed depends on the submodule's own state.
         if ix.has_gitlinks() { fail Unreadable {} }
         if checks.uncommitted { edits = find_edits(r, ix)? }
         if checks.untracked { untracked = has_untracked(r, ix, global_ignore)? }
     } catch { _ => fail Unreadable {} }
     status.untracked = untracked
+    status.conflicts = conflicts
     status.uncommitted = match edits {
         .None => false,
         .Certain => true,
@@ -325,7 +357,10 @@ priv fn find_edits(repo: git.Repo, ix: git.index.Index) -> Edits needs { std.sys
 }
 
 @derive(Copy, Eq, Show)
-pub struct Changes { pub uncommitted: bool, pub untracked: bool }
+pub struct Changes { pub uncommitted: bool, pub untracked: bool, pub conflicts: bool = false }
+
+/// The `git status --porcelain` codes for a path with a conflict.
+priv const UNMERGED: Vec<str> = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"]
 
 /// Reads `git status --porcelain` output.
 pub fn parse_changes(text: str) -> Changes {
@@ -333,6 +368,7 @@ pub fn parse_changes(text: str) -> Changes {
     for line in text.lines() {
         if line.starts_with("??") { changes.untracked = true }
         else if !line.is_empty() { changes.uncommitted = true }
+        if line.len() > 2 && UNMERGED.contains(line[0..2]) { changes.conflicts = true }
     }
     changes
 }
@@ -349,4 +385,5 @@ priv fn worktree_from_git(path: str, git_dir: str, checks: Checks, mut status: S
     }
     status.uncommitted = checks.uncommitted && changes.uncommitted
     status.untracked = checks.untracked && changes.untracked
+    status.conflicts = checks.uncommitted && changes.conflicts
 }

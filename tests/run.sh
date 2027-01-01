@@ -118,8 +118,54 @@ label "slashed-off (main): ok" 0 slashed-off
 label "table (feature): ok" 0 table
 label "tree: ok" 0 tree
 label "tree-linked (feature): ok" 0 tree-linked
-label '{"branch":"feature","needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":true,"path":"on-feature","stashes":0,"uncommitted":false,"untracked":false}' 0 --json on-feature
+label '{"branch":"feature","conflicts":false,"needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":true,"operation":null,"path":"on-feature","stashes":0,"uncommitted":false,"untracked":false}' 0 --json on-feature
 echo "ok: notable branches are shown without -b"
+
+# An unfinished merge, rebase or cherry-pick is leftover work. op WANT STATUS ARGS...
+op(){ want=$1; status=$2; shift 2; label "$want" "$status" --no-upstream "$@"; }
+mkdir "$R/ops"; cd "$R/ops"
+mk base; (cd base; g branch side; g checkout -qb o; echo o>a.txt; g commit -qam o; echo o2>o.txt; g add o.txt; g commit -qm o2
+  g checkout -q side; echo s>side.txt; g add side.txt; g commit -qm side; g checkout -q main; echo m>a.txt; g commit -qam m)
+quiet(){ "$@" >/dev/null 2>&1 || true; }
+for n in merging merge-clean rebasing rebase-apply rebase-clean picking am tree; do cp -R base "$n"; done
+quiet g -C merging merge o
+quiet g -C merge-clean merge --no-commit --no-ff side
+quiet g -C rebasing rebase o
+quiet g -C rebase-apply rebase --apply o
+quiet g -C rebase-clean rebase -x false HEAD~1
+quiet g -C picking cherry-pick o~1
+(cd am; g format-patch -q -1 --stdout o~1 > "$R/o.patch"; quiet g am "$R/o.patch")
+g -C tree worktree add -q ../tree-linked side; quiet g -C tree-linked merge --no-commit --no-ff o
+cp -R rebase-clean rebase-pick; git -C rebase-pick update-ref --no-deref CHERRY_PICK_HEAD HEAD
+for n in merging rebase-clean picking; do cp -R "$n" "$n-git"; git -C "$n-git" config include.path /dev/null; done
+g init -q --ref-format=reftable table-pick; (cd table-pick; echo a>a.txt; g add .; g commit -qm one; g checkout -qb o; echo o>a.txt; g commit -qam o
+  g checkout -q main; echo m>a.txt; g commit -qam m; quiet g cherry-pick o)
+[ -d am/.git/rebase-apply ] || { echo "fail: the am repository has no session to test with"; exit 1; }
+op "base: ok" 0 base
+op "merging: Uncommitted changes Merge in progress Conflicts" 1 merging
+op "merging-git: Uncommitted changes Merge in progress Conflicts" 1 merging-git
+op "merging: Uncommitted changes
+merging: Merge in progress
+merging: Conflicts" 1 --flatten merging
+op "merge-clean: Uncommitted changes Merge in progress" 1 merge-clean
+op "rebasing (HEAD): Uncommitted changes Rebase in progress Conflicts" 1 rebasing
+op "rebase-apply (HEAD): Uncommitted changes Rebase in progress Conflicts" 1 rebase-apply
+op "rebase-clean (HEAD): Rebase in progress" 1 rebase-clean
+op "rebase-clean (HEAD): Rebase in progress" 1 -e rebase-clean
+op "rebase-clean-git (HEAD): Rebase in progress" 1 rebase-clean-git
+op "rebase-clean (HEAD): ok" 0 --no-uncommitted rebase-clean
+op "merging: ok" 0 --no-uncommitted merging
+op "merging-git: ok" 0 --no-uncommitted merging-git
+op "rebase-pick (HEAD): Rebase in progress" 1 rebase-pick
+op "picking: Uncommitted changes Cherry-pick in progress Conflicts" 1 picking
+op "picking-git: Uncommitted changes Cherry-pick in progress Conflicts" 1 picking-git
+op "table-pick: Uncommitted changes Cherry-pick in progress Conflicts" 1 table-pick
+op "am: ok" 0 am
+op "tree: ok" 0 tree
+op "tree-linked: Uncommitted changes Merge in progress" 1 tree-linked
+op '{"branch":"main","conflicts":true,"needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":false,"operation":"merge","path":"merging","stashes":0,"uncommitted":true,"untracked":false}' 1 --json merging
+op '{"branch":"HEAD","conflicts":false,"needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":false,"operation":"rebase","path":"rebase-clean","stashes":0,"uncommitted":false,"untracked":false}' 1 --json rebase-clean
+echo "ok: unfinished operations and conflicts are labelled"
 
 cd "$R/w"
 # `remotes` prints what `git remote -v` lists for fetching, with rewrites and includes applied.

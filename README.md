@@ -37,6 +37,18 @@ neither counts as something that needs attention:
 
 `--no-branch` undoes `-b` or `branch = true`, and still shows these two.
 
+A merge, rebase or cherry-pick that was started and not finished adds `Merge in progress`,
+`Rebase in progress` or `Cherry-pick in progress`, and files with conflicts add `Conflicts`:
+
+```
+/home/me/Code/project-e: Uncommitted changes Merge in progress Conflicts
+```
+
+An unfinished operation is leftover work even when nothing is uncommitted, such as a rebase
+stopped at an `edit` step. `--no-uncommitted` leaves these labels out too. With `--json`, each
+repository has `operation` (`"merge"`, `"rebase"`, `"cherry-pick"` or `null`) and `conflicts`
+(`true` or `false`).
+
 `--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
 more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
 scan. A glob such as `**/vendor` matches gitignore-style paths. Any other relative `PATH` matches
@@ -146,6 +158,7 @@ It never writes to a repository, except when you ask it to fetch.
 - A directory that doesn't exist is an error, with exit status 1.
 - The exit status is also 1 when a reported repository needs attention. The Go version exits 0
   unless a scan directory is missing.
+- Unfinished merges, rebases and cherry-picks are labelled, as are conflicts.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
