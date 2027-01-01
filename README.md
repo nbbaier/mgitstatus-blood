@@ -27,8 +27,15 @@ such as `mgs`. Run `mgitstatus --help` for the flags.
 
 <!-- CLI flags from main.blood StatusArgs and RemotesArgs -->
 
-`-b` shows the branch each repository has checked out. A detached HEAD is shown as `(HEAD)` even
-without it, but doesn't count as something that needs attention.
+`-b` shows the branch each repository has checked out. Two cases are shown even without it, though
+neither counts as something that needs attention:
+
+- a detached HEAD, as `(HEAD)`
+- a branch other than the default one, which is the one `origin/HEAD` points to. When a repository
+  has no `origin/HEAD`, or it points to a branch that is gone, nothing is shown.
+  `git remote set-head origin --auto` sets it.
+
+`--no-branch` undoes `-b` or `branch = true`, and still shows these two.
 
 `--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
 more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
@@ -142,7 +149,7 @@ It never writes to a repository, except when you ask it to fetch.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
-- A detached HEAD is shown without `-b`.
+- A detached HEAD, or a branch other than the default, is shown without `-b`.
 - `--exclude PATH` skips a path, a matching directory name, or a glob, and everything under it.
 - `mgitstatus remotes` lists remotes instead of statuses.
 - Scan roots, excludes and default flags can be set in your git config.

@@ -8,6 +8,8 @@ pub enum Problem { Locked, UnsafeOwner }
 @derive(Eq, Show)
 pub struct Status {
     pub branch: str = ""
+    /// `branch` is known not to be the default one.
+    pub off_default: bool = false
     pub needs_push: Vec<str>
     pub needs_pull: Vec<str>
     pub needs_upstream: Vec<str>
@@ -23,8 +25,9 @@ pub fn Status.ok(s: Status) -> bool {
         && !s.uncommitted && !s.untracked && s.stashes == 0
 }
 
-/// Whether to show the branch even when branches weren't asked for: HEAD is detached.
-pub fn Status.branch_is_notable(s: Status) -> bool { s.branch == "HEAD" }
+/// Whether to show the branch even when branches weren't asked for: HEAD is detached, or on a
+/// branch other than the default.
+pub fn Status.branch_is_notable(s: Status) -> bool { s.branch == "HEAD" || s.off_default }
 
 @derive(Eq, Show)
 pub enum Outcome {
@@ -176,6 +179,28 @@ priv fn short_branch(target: str) -> str {
     if target.starts_with("refs/heads/") { target["refs/heads/".len()..target.len()].clone() } else { target.clone() }
 }
 
+priv const ORIGIN_HEAD: str = "refs/remotes/origin/HEAD"
+
+/// Whether `branch` differs from the default branch. A detached HEAD is on no branch. `target` is the ref that `origin/HEAD` points
+/// to, or `""` when that isn't known.
+pub fn is_off_default(branch: str, target: str) -> bool {
+    let prefix = "refs/remotes/origin/"
+    if branch.is_empty() || branch == "HEAD" || !target.starts_with(prefix) { return false }
+    target[prefix.len()..target.len()] != branch
+}
+
+/// The ref that `origin/HEAD` points to, or `.None` when it is missing or its branch is gone.
+priv fn default_ref(repo: git.Repo) -> Option<str> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    try {
+        let .Symbolic(target) = git.refs.read_ref(repo, ORIGIN_HEAD)?.target else { return .None }
+        let _ = git.refs.resolve_ref(repo, target)?
+        .Some(target)
+    } catch {
+        git.Error.RefNotFound => .None,
+        _ => ?,
+    }
+}
+
 priv fn note_branch(name: str, ahead: bool, behind: bool, checks: Checks, mut status: Status) {
     if ahead && checks.push { status.needs_push.push(name.clone()) }
     if behind && checks.pull { status.needs_pull.push(name.clone()) }
@@ -191,6 +216,7 @@ priv fn read_branches(
     let found = Status.empty()
     try { compare_branches(r, c, checks, mut found)? } catch { _ => fail Unreadable {} }
     status.branch = move found.branch
+    status.off_default = found.off_default
     status.needs_push = move found.needs_push
     status.needs_pull = move found.needs_pull
     status.needs_upstream = move found.needs_upstream
@@ -204,6 +230,7 @@ priv fn compare_branches(
         .Symbolic(target) => if has_commit { short_branch(target) } else { "" },
         .Direct(_) => "HEAD",
     }
+    found.off_default = is_off_default(found.branch, default_ref(repo)? ?? "")
     let branches = git.refs.list_branches(repo)?
     let moved: Vec<(str, git.Oid, git.Oid)> = []
     for b in branches {
@@ -247,6 +274,9 @@ pub fn parse_branch_list(text: str, checks: Checks, mut status: Status) {
 
 priv fn branches_from_git(path: str, git_dir: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
     status.branch = (git_output(path, git_dir, ["rev-parse", "--abbrev-ref", "HEAD"]) ?? "").trim()
+    // This prints nothing when `origin/HEAD` is missing or its branch is gone.
+    let target = (git_output(path, git_dir, ["for-each-ref", "--format=%(symref)", ORIGIN_HEAD]) ?? "").trim()
+    status.off_default = is_off_default(status.branch, target)
     let format = "--format=%(refname:lstrip=2)%00%(upstream)%00%(upstream:track)"
     parse_branch_list(git_output(path, git_dir, ["for-each-ref", format, "refs/heads"]) ?? "", checks, mut status)
 }

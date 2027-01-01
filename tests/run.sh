@@ -93,6 +93,32 @@ label "" 0 -e det
 label "on-main: ok" 0 on-main
 label "det-dirty (HEAD): Uncommitted changes
 det-dirty (HEAD): Untracked files" 1 --flatten det-dirty
+# origin/HEAD says which branch is the default. Without it, there is nothing to compare with.
+g clone -q "$R/remotes/clean.git" on-default; (cd on-default; g checkout -qb feature; g push -qu origin feature; g checkout -q main)
+cp -R on-default on-feature; g -C on-feature checkout -q feature
+cp -R on-feature feature-git; git -C feature-git config include.path /dev/null; cp -R on-default default-git; git -C default-git config include.path /dev/null
+cp -R on-feature no-default; git -C no-default remote set-head origin -d
+cp -R on-feature stale; git -C stale symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/pruned; cp -R stale stale-git; git -C stale-git config include.path /dev/null
+cp -R on-feature packed-refs; git -C packed-refs pack-refs --all
+cp -R on-default slashed; (cd slashed; g checkout -qb team/main; g push -qu origin team/main; git remote set-head origin team/main); cp -R slashed slashed-off; g -C slashed-off checkout -q main
+g clone -q --ref-format=reftable "$R/remotes/clean.git" table; g -C table checkout -q --track origin/feature
+cp -R on-default tree; g -C tree worktree add -q ../tree-linked feature
+label "on-default: ok" 0 on-default
+label "on-feature (feature): ok" 0 on-feature
+label "on-feature (feature): ok" 0 -b on-feature
+label "" 0 -e on-feature
+label "default-git: ok" 0 default-git
+label "feature-git (feature): ok" 0 feature-git
+label "no-default: ok" 0 no-default
+label "stale: ok" 0 stale
+label "stale-git: ok" 0 stale-git
+label "packed-refs (feature): ok" 0 packed-refs
+label "slashed: ok" 0 slashed
+label "slashed-off (main): ok" 0 slashed-off
+label "table (feature): ok" 0 table
+label "tree: ok" 0 tree
+label "tree-linked (feature): ok" 0 tree-linked
+label '{"branch":"feature","needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":true,"path":"on-feature","stashes":0,"uncommitted":false,"untracked":false}' 0 --json on-feature
 echo "ok: notable branches are shown without -b"
 
 cd "$R/w"

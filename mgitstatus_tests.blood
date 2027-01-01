@@ -90,6 +90,16 @@ test "a detached HEAD is shown without asking for branches" {
     assert format_outcome("a", .Checked(Status { branch: "main", ..Status.empty() }), Style {}) == "a: ok\n"
 }
 
+test "a branch is off the default only when the default is known" {
+    assert is_off_default("feature", "refs/remotes/origin/main")
+    assert is_off_default("main", "refs/remotes/origin/team/main")
+    assert !is_off_default("team/main", "refs/remotes/origin/team/main")
+    assert !is_off_default("feature", "")
+    assert !is_off_default("feature", "refs/heads/main")
+    assert !is_off_default("HEAD", "refs/remotes/origin/main")
+    assert !is_off_default("", "refs/remotes/origin/main")
+}
+
 test "only hidden and ok repositories leave the exit status alone" {
     assert !Outcome.Checked(Status.empty()).attention()
     assert !Outcome.Hidden.attention()
