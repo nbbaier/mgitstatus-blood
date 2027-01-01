@@ -131,6 +131,21 @@ test "only hidden and ok repositories leave the exit status alone" {
     assert Outcome.Skipped(.UnsafeOwner).attention()
 }
 
+test "the summary counts each repository once per state" {
+    let t = Tally {}
+    assert t.line() == ""
+    t.add(Tally.of(.Hidden))
+    assert t.line() == ""
+    t.add(Tally.of(.Checked(Status.empty())))
+    assert t.line() == "mgitstatus: 1 repository: 1 ok"
+    t.add(Tally.of(busy()))
+    t.add(Tally.of(busy()))
+    t.add(Tally.of(.Checked(Status { needs_pull: ["a", "b"], needs_upstream: ["c"], uncommitted: true, operation: .Merge, conflicts: true, ..Status.empty() })))
+    t.add(Tally.of(.Skipped(.Locked)))
+    t.add(Tally.of(.Skipped(.UnsafeOwner)))
+    assert t.line() == "mgitstatus: 6 repositories: 1 ok, 2 need push, 1 need pull, 1 need upstream, 1 uncommitted, 2 untracked, 2 stashes, 1 in progress, 1 conflicts, 1 locked, 1 unsafe ownership"
+}
+
 test "json output matches the Go version" {
     assert format_outcome("a", busy(), Style { json: true })
         == "{\"branch\":\"main\",\"conflicts\":false,\"needs_pull\":[],\"needs_push\":[\"main\",\"dev\"],\"needs_upstream\":[],\"ok\":false,\"operation\":null,\"path\":\"a\",\"stashes\":2,\"uncommitted\":false,\"untracked\":true}\n"

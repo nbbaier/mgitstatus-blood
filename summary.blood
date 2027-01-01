@@ -1,0 +1,64 @@
+/// Counts repositories by what they have to report, for the line printed after a scan.
+namespace mgitstatus
+
+/// How many repositories are in each state. One repository can be in several.
+@derive(Eq, Show)
+pub struct Tally {
+    pub total: u64 = 0
+    pub ok: u64 = 0
+    pub push: u64 = 0
+    pub pull: u64 = 0
+    pub upstream: u64 = 0
+    pub uncommitted: u64 = 0
+    pub untracked: u64 = 0
+    pub stashes: u64 = 0
+    pub unfinished: u64 = 0
+    pub conflicts: u64 = 0
+    pub locked: u64 = 0
+    pub unsafe_owner: u64 = 0
+}
+
+priv fn one(yes: bool) -> u64 { if yes { 1 } else { 0 } }
+
+/// The tally for one repository. A hidden one counts nowhere.
+pub fn Tally.of(outcome: Outcome) -> Tally {
+    match outcome {
+        .Hidden => Tally {},
+        .Skipped(problem) => Tally { total: 1, locked: one(problem is .Locked), unsafe_owner: one(problem is .UnsafeOwner) },
+        .Checked(s) => Tally {
+            total: 1, ok: one(s.ok()), push: one(!s.needs_push.is_empty()), pull: one(!s.needs_pull.is_empty()),
+            upstream: one(!s.needs_upstream.is_empty()), uncommitted: one(s.uncommitted), untracked: one(s.untracked),
+            stashes: one(s.stashes > 0), unfinished: one(!(s.operation is .None)), conflicts: one(s.conflicts),
+        },
+    }
+}
+
+pub fn Tally.add(mut t: Tally, more: Tally) {
+    t.total += more.total
+    t.ok += more.ok
+    t.push += more.push
+    t.pull += more.pull
+    t.upstream += more.upstream
+    t.uncommitted += more.uncommitted
+    t.untracked += more.untracked
+    t.stashes += more.stashes
+    t.unfinished += more.unfinished
+    t.conflicts += more.conflicts
+    t.locked += more.locked
+    t.unsafe_owner += more.unsafe_owner
+}
+
+/// The summary line, without a newline, or `""` when nothing was counted.
+pub fn Tally.line(t: Tally) -> str {
+    if t.total == 0 { return "" }
+    let counts: Vec<(u64, str)> = [
+        (t.ok, "ok"), (t.push, "need push"), (t.pull, "need pull"), (t.upstream, "need upstream"),
+        (t.uncommitted, "uncommitted"), (t.untracked, "untracked"), (t.stashes, "stashes"),
+        (t.unfinished, "in progress"), (t.conflicts, "conflicts"), (t.locked, "locked"),
+        (t.unsafe_owner, "unsafe ownership"),
+    ]
+    let parts: Vec<str> = []
+    for c in counts { if c.0 > 0 { parts.push("${c.0} ${c.1}") } }
+    let noun = if t.total == 1 { "repository" } else { "repositories" }
+    "mgitstatus: ${t.total} $noun: ${std.text.join(parts, ", ")}"
+}

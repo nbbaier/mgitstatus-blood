@@ -133,6 +133,18 @@ can't be read, and nothing is scanned.
 When `--depth` stops the scan and some directories were not entered, a note is printed on stderr
 unless `--json` is set. The default depth is still 2.
 
+After the report, one line on stderr counts the repositories by state:
+
+```
+mgitstatus: 17 repositories: 12 ok, 2 need push, 3 uncommitted, 1 untracked
+```
+
+Each number is a count of repositories, and a repository with several states counts in each, so
+the numbers can add up to more than the total. States with a count of zero are left out.
+Repositories hidden by `--no-ok` are counted, and ones hidden with `mgitstatus.ignore` are not. A
+check that is turned off, such as with `--no-push`, adds nothing to its count. `--json` and
+`remotes` print no summary.
+
 ## How it works
 
 The Go version runs `git` many times for each repository. This one reads refs, commits, the index
@@ -159,6 +171,7 @@ It never writes to a repository, except when you ask it to fetch.
 - The exit status is also 1 when a reported repository needs attention. The Go version exits 0
   unless a scan directory is missing.
 - Unfinished merges, rebases and cherry-picks are labelled, as are conflicts.
+- A summary line is printed on stderr after the report.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.

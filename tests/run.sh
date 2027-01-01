@@ -56,30 +56,30 @@ g init -q --ref-format=reftable reftable; (cd reftable; echo a>a.txt; g add .; g
 mk after-link; ln -s ../clean after-link/a-link; mk after-link/z
 
 if "$bin" --no-depth -d 3 . >/dev/null 2>&1; then echo "fail: --no-depth was accepted together with -d"; exit 1; fi
-excluded=$("$bin" -d 0 -b --exclude nested-unt --exclude plain . || true)
+excluded=$("$bin" -d 0 -b --exclude nested-unt --exclude plain . 2>/dev/null || true)
 if printf '%s\n' "$excluded" | grep -q '^nested-unt'; then echo "fail: --exclude nested-unt still reported that tree"; exit 1; fi
 if printf '%s\n' "$excluded" | grep -q '^plain'; then echo "fail: --exclude plain still reported that tree"; exit 1; fi
 if ! printf '%s\n' "$excluded" | grep -q '^clean '; then echo "fail: --exclude dropped a repository that should remain"; exit 1; fi
-named=$("$bin" -d 0 -b --exclude '**/sub' . || true)
+named=$("$bin" -d 0 -b --exclude '**/sub' . 2>/dev/null || true)
 if printf '%s\n' "$named" | grep -q '^submod/sub '; then echo "fail: --exclude '**/sub' still reported a matching directory"; exit 1; fi
 if ! printf '%s\n' "$named" | grep -q '^submod '; then echo "fail: --exclude '**/sub' dropped the parent repository"; exit 1; fi
-"$bin" --no-depth clean >/dev/null || { echo "fail: a clean repository should exit 0"; exit 1; }
-if "$bin" --no-depth dirty >/dev/null; then echo "fail: uncommitted changes should exit 1"; exit 1; fi
-if "$bin" --no-depth locked >/dev/null; then echo "fail: a locked repository should exit 1"; exit 1; fi
-"$bin" --no-depth ignme >/dev/null || { echo "fail: mgitstatus.ignore should not fail the exit status"; exit 1; }
+"$bin" --no-depth clean >/dev/null 2>&1 || { echo "fail: a clean repository should exit 0"; exit 1; }
+if "$bin" --no-depth dirty >/dev/null 2>&1; then echo "fail: uncommitted changes should exit 1"; exit 1; fi
+if "$bin" --no-depth locked >/dev/null 2>&1; then echo "fail: a locked repository should exit 1"; exit 1; fi
+"$bin" --no-depth ignme >/dev/null 2>&1 || { echo "fail: mgitstatus.ignore should not fail the exit status"; exit 1; }
 if "$bin" --no-depth missing-dir >/dev/null 2>&1; then echo "fail: a missing scan directory should exit 1"; exit 1; fi
 warn=$("$bin" -d 1 plain 2>&1 >/dev/null || true)
 if ! printf '%s\n' "$warn" | grep -q 'not entered'; then echo "fail: a depth limit should warn about directories not entered"; exit 1; fi
 json_warn=$("$bin" -d 1 --json plain 2>&1 >/dev/null || true)
 if printf '%s\n' "$json_warn" | grep -q 'not entered'; then echo "fail: --json should not print the depth warning"; exit 1; fi
-start=$(date +%s); "$bin" -d 0 -f --throttle 1 plain >/dev/null || true; took=$(( $(date +%s) - start ))
+start=$(date +%s); "$bin" -d 0 -f --throttle 1 plain >/dev/null 2>&1 || true; took=$(( $(date +%s) - start ))
 if [ "$took" -lt 3 ]; then echo "fail: --throttle 1 took ${took}s for three repositories, so fetches overlapped"; exit 1; fi
-"$bin" -d 0 -b . | diff "$expected" -
+"$bin" -d 0 -b . 2>/dev/null | diff "$expected" -
 echo "ok: every repository reports what it should"
 
 # Without -b, only a branch worth noticing is shown. label WANT STATUS ARGS...
 label(){
-  want=$1; status=$2; shift 2; code=0; got=$("$bin" --no-depth "$@") || code=$?
+  want=$1; status=$2; shift 2; code=0; got=$("$bin" --no-depth "$@" 2>/dev/null) || code=$?
   if [ "$got" != "$want" ] || [ "$code" != "$status" ]; then echo "fail: '$*' printed '$got' and exited $code, not '$want' and $status"; exit 1; fi
 }
 mkdir "$R/labels"; cd "$R/labels"
@@ -167,6 +167,30 @@ op '{"branch":"main","conflicts":true,"needs_pull":[],"needs_push":[],"needs_ups
 op '{"branch":"HEAD","conflicts":false,"needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":false,"operation":"rebase","path":"rebase-clean","stashes":0,"uncommitted":false,"untracked":false}' 1 --json rebase-clean
 echo "ok: unfinished operations and conflicts are labelled"
 
+# One line on stderr counts the repositories by state. sum WANT ARGS...
+sum(){
+  want=$1; shift; got=$("$bin" "$@" 2>&1 >/dev/null || true)
+  if [ "$got" != "$want" ]; then echo "fail: '$*' put '$got' on stderr, not '$want'"; exit 1; fi
+}
+mkdir -p "$R/sum/plain-dir" "$R/sum/none/dir"; cd "$R/sum"
+cp -R ../w/clean ../w/locked ../w/ignme ../w/stash .; cp -R ../w/ahead both; echo x >> both/a.txt
+line="mgitstatus: 4 repositories: 1 ok, 1 need push, 1 uncommitted, 1 stashes, 1 locked"
+sum "$line" .
+sum "$line" -e .
+sum "$line" --no-stream -w .
+sum "mgitstatus: 4 repositories: 1 ok, 1 uncommitted, 1 stashes, 1 locked" --no-push .
+sum "mgitstatus: 3 repositories: 1 ok, 1 need push, 1 uncommitted, 1 stashes" --exclude locked .
+sum "mgitstatus: 1 repository: 1 ok" --no-depth clean
+sum "" --json .
+sum "" remotes .
+sum "" none
+sum "" --no-depth ignme
+for flag in --stream --no-stream; do
+  last=$("$bin" $flag . 2>&1 | tail -1)
+  if [ "$last" != "$line" ]; then echo "fail: with $flag the summary is not the last line, which is '$last'"; exit 1; fi
+done
+echo "ok: the summary counts repositories by state"
+
 cd "$R/w"
 # `remotes` prints what `git remote -v` lists for fetching, with rewrites and includes applied.
 printf '[url "ssh://git@example.net/"]\n\tinsteadOf = short:\n' >> "$HOME/.gitconfig"
@@ -191,6 +215,6 @@ done
 mkdir "$R/named"; cd "$R/named"; mk remotes/inner
 # Only a bare first `remotes` is the subcommand, so these get a status, not "no remotes".
 for dir in "./remotes" "-- remotes"; do
-  if "$bin" $dir | grep -v ': no remotes$' | grep -q 'remotes/inner: '; then :; else echo "fail: '$dir' should scan that directory"; exit 1; fi
+  if "$bin" $dir 2>/dev/null | grep -v ': no remotes$' | grep -q 'remotes/inner: '; then :; else echo "fail: '$dir' should scan that directory"; exit 1; fi
 done
 echo "ok: remotes matches git remote -v"

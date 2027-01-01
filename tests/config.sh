@@ -21,7 +21,8 @@ expect(){
   [ "$code" = "$status" ] || fail "$name: exited $code, not $status ($(cat "$R/err"))"
 }
 errs(){ grep -q -e "$1" "$R/err" || fail "$name: stderr has no '$1': $(cat "$R/err")"; }
-quiet(){ [ ! -s "$R/err" ] || fail "$name: unexpected stderr: $(cat "$R/err")"; }
+# Nothing on stderr but the summary line.
+quiet(){ if grep -qv '^mgitstatus: [0-9]* repositor' "$R/err"; then fail "$name: unexpected stderr: $(cat "$R/err")"; fi; }
 
 # A clean repository with an upstream, one with an untracked file, and one three levels down.
 up="$R/up.git"; git init -q --bare "$up"

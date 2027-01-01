@@ -73,10 +73,12 @@ priv struct Printer {
     held: str = ""
     stream: bool
     attention: bool = false
+    tally: Tally
 }
 
-priv fn Printer.add(mut p: Printer, index: u64, text: str, attention: bool) needs { std.sys.Stdio } {
+priv fn Printer.add(mut p: Printer, index: u64, text: str, attention: bool, tally: Tally) needs { std.sys.Stdio } {
     if attention { p.attention = true }
+    p.tally.add(tally)
     p.waiting.insert(index, text.clone())
     let ready = ""
     while p.waiting.remove(p.next) is .Some(t) {
@@ -187,19 +189,20 @@ priv fn run_remotes(args: RemotesArgs) -> u8 needs { std.sys.Fs, std.sys.Env, st
     run(plan(flags, s, style), .Remotes { rewrites: find_rewrites() })
 }
 
-/// The text to print for the repository at `path`, and whether it needs attention.
-priv fn report(path: str, job: Job, style: Style) -> (str, bool) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, Owners } {
+/// The text to print for the repository at `path`, whether it needs attention, and what it adds to
+/// the summary.
+priv fn report(path: str, job: Job, style: Style) -> (str, bool, Tally) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, Owners } {
     match job {
         .Remotes { rewrites } => {
             let list = list_remotes(path, rewrites)
-            (format_remotes(path, list, style), list is .Skipped(_))
+            (format_remotes(path, list, style), list is .Skipped(_), Tally {})
         },
         .Status { checks, global_ignore, throttle } => {
             if checks.fetch && throttle > 0 {
-                std.tasks.sleep(std.time.seconds(throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return ("", false) }
+                std.tasks.sleep(std.time.seconds(throttle.to_i64())) catch { std.tasks.Cancelled { .. } => return ("", false, Tally {}) }
             }
             let outcome = check(path, checks, global_ignore)
-            (format_outcome(path, outcome, style), outcome.attention())
+            (format_outcome(path, outcome, style), outcome.attention(), Tally.of(outcome))
         },
     }
 }
@@ -224,22 +227,24 @@ priv fn run(scan: Scan, job: Job) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         std.sys.Stdio.eprintln("mgitstatus: stopped at depth $n; $unentered $noun not entered")
     }
 
-    let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: scan.stream })
+    let printer = std.sync.Mutex.new(Printer { waiting: Map.new(), stream: scan.stream, tally: Tally {} })
     // A throttle is there to go easy on the remote, so those fetches run one at a time.
     let width = if job is .Status { checks, throttle, .. } && checks.fetch && throttle > 0 { 1 } else { std.num.max(std.tasks.Tasks.width(), 1) }
     std.tasks.for_n_unordered(found.len(), width) { i =>
         let path = found[i].path.clone()
-        let (text, attention) = if found[i].is_repo {
+        let (text, attention, tally) = if found[i].is_repo {
             report(path, job, scan.style)
         } else if scan.warn && path != "." {
-            (format_not_a_repo(path, scan.style), false)
+            (format_not_a_repo(path, scan.style), false, Tally {})
         } else {
-            ("", false)
+            ("", false, Tally {})
         }
-        printer.with { mut p => p.add(i, text, attention) }
+        printer.with { mut p => p.add(i, text, attention, tally) }
     }
     let done = std.sync.Mutex.into_inner(move printer)
     write(done.held)
+    let summary = done.tally.line()
+    if !scan.style.json && !summary.is_empty() { std.sys.Stdio.eprintln(summary) }
     if done.attention { 1 } else { code }
 }
 
