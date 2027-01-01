@@ -27,6 +27,9 @@ such as `mgs`. Run `mgitstatus --help` for the flags.
 
 <!-- CLI flags from main.blood StatusArgs and RemotesArgs -->
 
+`-b` shows the branch each repository has checked out. A detached HEAD is shown as `(HEAD)` even
+without it, but doesn't count as something that needs attention.
+
 `--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
 more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
 scan. A glob such as `**/vendor` matches gitignore-style paths. Any other relative `PATH` matches
@@ -139,6 +142,7 @@ It never writes to a repository, except when you ask it to fetch.
 - Branches are listed in name order.
 - Long flags need two dashes (`--json`, not `-json`), and `-d=1` must be `-d 1` or `--depth=1`.
 - Flags may come after directories.
+- A detached HEAD is shown without `-b`.
 - `--exclude PATH` skips a path, a matching directory name, or a glob, and everything under it.
 - `mgitstatus remotes` lists remotes instead of statuses.
 - Scan roots, excludes and default flags can be set in your git config.

@@ -80,7 +80,7 @@ priv fn format_status(path: str, s: Status, style: Style) -> str {
     if s.stashes > 0 { parts.push(paint(style, YELLOW, "${s.stashes} stashes")) }
     if parts.is_empty() { parts.push(paint(style, GREEN, "ok")) }
 
-    let label = if style.branch && !s.branch.is_empty() { "$path (${s.branch})" } else { path.clone() }
+    let label = if (style.branch || s.branch_is_notable()) && !s.branch.is_empty() { "$path (${s.branch})" } else { path.clone() }
     if !style.flatten { return "$label: ${std.text.join(parts, " ")}\n" }
     let out = ""
     for part in parts { out.push("$label: $part\n") }

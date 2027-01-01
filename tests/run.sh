@@ -77,6 +77,25 @@ if [ "$took" -lt 3 ]; then echo "fail: --throttle 1 took ${took}s for three repo
 "$bin" -d 0 -b . | diff "$expected" -
 echo "ok: every repository reports what it should"
 
+# Without -b, only a branch worth noticing is shown. label WANT STATUS ARGS...
+label(){
+  want=$1; status=$2; shift 2; code=0; got=$("$bin" --no-depth "$@") || code=$?
+  if [ "$got" != "$want" ] || [ "$code" != "$status" ]; then echo "fail: '$*' printed '$got' and exited $code, not '$want' and $status"; exit 1; fi
+}
+mkdir "$R/labels"; cd "$R/labels"
+cp -R ../w/detached det; cp -R det det-dirty; echo x >> det-dirty/a.txt; echo n > det-dirty/new
+# An include makes the program ask `git` instead of reading the repository itself.
+cp -R det det-git; git -C det-git config include.path /dev/null; cp -R ../w/clean on-main
+label "det (HEAD): ok" 0 det
+label "det (HEAD): ok" 0 --no-branch det
+label "det-git (HEAD): ok" 0 det-git
+label "" 0 -e det
+label "on-main: ok" 0 on-main
+label "det-dirty (HEAD): Uncommitted changes
+det-dirty (HEAD): Untracked files" 1 --flatten det-dirty
+echo "ok: notable branches are shown without -b"
+
+cd "$R/w"
 # `remotes` prints what `git remote -v` lists for fetching, with rewrites and includes applied.
 printf '[url "ssh://git@example.net/"]\n\tinsteadOf = short:\n' >> "$HOME/.gitconfig"
 (cd clean; g remote add backup short:me/clean.git; g remote add zed https://example.com/deep/z.git; git config url.https://local.example/.insteadOf https://example.com/deep/)

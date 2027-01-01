@@ -83,6 +83,13 @@ test "text output" {
     assert format_outcome("a", .Checked(Status.empty()), Style { color: true }) == "a: \x1b[1;32mok\x1b[0;10m\n"
 }
 
+test "a detached HEAD is shown without asking for branches" {
+    let detached = Outcome.Checked(Status { branch: "HEAD", ..Status.empty() })
+    assert format_outcome("a", detached, Style {}) == "a (HEAD): ok\n"
+    assert format_outcome("a", detached, Style { hide_ok: true }) == ""
+    assert format_outcome("a", .Checked(Status { branch: "main", ..Status.empty() }), Style {}) == "a: ok\n"
+}
+
 test "only hidden and ok repositories leave the exit status alone" {
     assert !Outcome.Checked(Status.empty()).attention()
     assert !Outcome.Hidden.attention()

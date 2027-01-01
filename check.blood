@@ -23,6 +23,9 @@ pub fn Status.ok(s: Status) -> bool {
         && !s.uncommitted && !s.untracked && s.stashes == 0
 }
 
+/// Whether to show the branch even when branches weren't asked for: HEAD is detached.
+pub fn Status.branch_is_notable(s: Status) -> bool { s.branch == "HEAD" }
+
 @derive(Eq, Show)
 pub enum Outcome {
     Checked(Status)
