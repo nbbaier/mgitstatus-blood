@@ -68,10 +68,16 @@ if "$bin" --no-depth dirty >/dev/null 2>&1; then echo "fail: uncommitted changes
 if "$bin" --no-depth locked >/dev/null 2>&1; then echo "fail: a locked repository should exit 1"; exit 1; fi
 "$bin" --no-depth ignme >/dev/null 2>&1 || { echo "fail: mgitstatus.ignore should not fail the exit status"; exit 1; }
 if "$bin" --no-depth missing-dir >/dev/null 2>&1; then echo "fail: a missing scan directory should exit 1"; exit 1; fi
-warn=$("$bin" -d 1 plain 2>&1 >/dev/null || true)
-if ! printf '%s\n' "$warn" | grep -q 'not entered'; then echo "fail: a depth limit should warn about directories not entered"; exit 1; fi
-json_warn=$("$bin" -d 1 --json plain 2>&1 >/dev/null || true)
-if printf '%s\n' "$json_warn" | grep -q 'not entered'; then echo "fail: --json should not print the depth warning"; exit 1; fi
+# The depth message is a warning, so only -w asks for it.
+note="mgitstatus: stopped at depth 1; 3 directories not entered"
+for cmd in "" remotes; do
+  warn=$("$bin" $cmd -d 1 -w plain 2>&1 >/dev/null || true)
+  if ! printf '%s\n' "$warn" | grep -qxF "$note"; then echo "fail: '$cmd -w' should say what the depth limit left out, not '$warn'"; exit 1; fi
+  for args in "" --no-warn "--json -w"; do
+    warn=$("$bin" $cmd -d 1 $args plain 2>&1 >/dev/null || true)
+    if printf '%s\n' "$warn" | grep -q 'not entered'; then echo "fail: '$cmd $args' should not print the depth message"; exit 1; fi
+  done
+done
 start=$(date +%s); "$bin" -d 0 -f --throttle 1 plain >/dev/null 2>&1 || true; took=$(( $(date +%s) - start ))
 if [ "$took" -lt 3 ]; then echo "fail: --throttle 1 took ${took}s for three repositories, so fetches overlapped"; exit 1; fi
 "$bin" -d 0 -b . 2>/dev/null | diff "$expected" -

@@ -143,8 +143,10 @@ with `mgitstatus.ignore`, and paths skipped by `--exclude`, do not change the st
 gives 1. It is 2 when a flag or a setting is invalid, or your git config
 can't be read, and nothing is scanned.
 
-When `--depth` stops the scan and some directories were not entered, a note is printed on stderr
-unless `--json` is set. The default depth is still 2.
+With `-w` (`--warn`, or `warn = true`), directories that are not Git repositories are listed, and
+when `--depth` stops the scan short, a note on stderr says how many directories were not entered.
+`--json` leaves the note out. Without `-w`, repositories below the depth limit are missed without
+saying so. The default depth is 2.
 
 After the report, one line on stderr counts the repositories by state:
 

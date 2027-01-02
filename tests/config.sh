@@ -63,6 +63,14 @@ settings "root = ~/Code/clean" "root = ~/Code" "depth = 3"
 expect "--no-depth beats configured depth" 0 "$clean" --no-depth; quiet
 expect "--no-depth with --depth" 2 "" --no-depth --depth 3
 
+# The depth message follows the warn setting.
+settings "warn = true"
+warned="$C/a: not a git repo$nl$C/a/b: not a git repo$nl$new"
+expect "warn = true" 1 "$warned" -d 1 "$C/a" "$C/new"; errs "stopped at depth 1"
+expect "--no-warn beats warn = true" 1 "$new" -d 1 --no-warn "$C/a" "$C/new"; quiet
+settings
+expect "no depth message by default" 1 "$new" -d 1 "$C/a" "$C/new"; quiet
+
 # Bad settings.
 settings "depth = lots" "root = Code"
 expect "invalid values" 2 ""; errs "mgitstatus.depth"; errs "mgitstatus.root"

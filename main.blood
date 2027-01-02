@@ -20,7 +20,7 @@ priv struct StatusArgs {
     @cli.Command(value_name: "PATH", help: "Skip this path, a matching name, or a glob, and everything under it") exclude: Vec<str>,
     @cli.Command(short: "e", long: "no-ok", negate: "--ok", help: "Leave out repositories that are ok") no_ok: Option<bool>,
     @cli.Command(short: "f", help: "Run 'git fetch' in each repository first (slow)") fetch: bool,
-    @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories") warn: Option<bool>,
+    @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories, or beyond --depth") warn: Option<bool>,
     @cli.Command(negatable: true, help: "Print one status per line") flatten: Option<bool>,
     @cli.Command(negatable: true, help: "Show how many commits and files are behind each status") counts: Option<bool>,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
@@ -43,7 +43,7 @@ priv struct RemotesArgs {
     @cli.Command(short: "c", negatable: true, help: "Color the output, or never do (default: only in a terminal)") color: Option<bool>,
     @cli.Command(short: "d", last_wins: true, value_name: "N", help: "Scan this many directories deep (0 = no limit) [default: 2]") depth: Option<u64>,
     @cli.Command(value_name: "PATH", help: "Skip this path, a matching name, or a glob, and everything under it") exclude: Vec<str>,
-    @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories") warn: Option<bool>,
+    @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories, or beyond --depth") warn: Option<bool>,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
     @cli.Command(negate: "--stream", help: "Print everything at the end instead of as it is ready") no_stream: Option<bool>,
@@ -224,7 +224,7 @@ priv fn run(scan: Scan, job: Job) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         unentered += more.unentered
         for f in move more.found { found.push(f) }
     }
-    if !scan.style.json && unentered > 0 && scan.depth is .Within(n) && n > 0 {
+    if scan.warn && !scan.style.json && unentered > 0 && scan.depth is .Within(n) && n > 0 {
         let noun = if unentered == 1 { "directory" } else { "directories" }
         std.sys.Stdio.eprintln("mgitstatus: stopped at depth $n; $unentered $noun not entered")
     }
