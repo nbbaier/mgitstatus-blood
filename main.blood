@@ -1,7 +1,7 @@
 /// Command line, worker pool and ordered printing.
 namespace mgitstatus
 
-priv const VERSION: str = "mgitstatus 0.3.0 (Blood)"
+priv const VERSION: str = "mgitstatus 0.4.0 (Blood)"
 
 /// Shows uncommitted, untracked and unpushed changes in multiple Git repositories.
 @derive(cli.Command)
