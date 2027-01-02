@@ -17,6 +17,8 @@ pub struct Style {
     pub branch: bool = false
     /// Leave out repositories with nothing to report.
     pub hide_ok: bool = false
+    /// JSON rows carry the counts.
+    pub counts: bool = false
 }
 
 // Fields are in the order the Go version prints them.
@@ -24,6 +26,14 @@ pub struct Style {
 priv struct StatusRow {
     branch: str, conflicts: bool, needs_pull: Vec<str>, needs_push: Vec<str>, needs_upstream: Vec<str>, ok: bool,
     operation: Option<str>, path: str, stashes: u64, uncommitted: bool, untracked: bool,
+}
+
+/// A `StatusRow` with the counts.
+@derive(std.Json)
+priv struct CountedRow {
+    ahead_behind: Vec<AheadBehind>, branch: str, changed_files: u64, conflicts: bool, needs_pull: Vec<str>,
+    needs_push: Vec<str>, needs_upstream: Vec<str>, ok: bool, operation: Option<str>, path: str, stashes: u64,
+    uncommitted: bool, untracked: bool, untracked_files: u64,
 }
 
 @derive(std.Json)
@@ -70,8 +80,37 @@ priv fn operation_name(op: Operation) -> Option<str> {
     }
 }
 
+/// The branches for a phrase, each with its number of commits when that was counted.
+priv fn branch_list(s: Status, names: Vec<str>, behind: bool) -> str {
+    let out: Vec<str> = []
+    for name in names {
+        let entry = name.clone()
+        for counted in s.ahead_behind {
+            let n = if behind { counted.behind } else { counted.ahead }
+            if counted.branch == name && n > 0 { entry.push(" $n") }
+        }
+        out.push(entry)
+    }
+    std.text.join(out, ",")
+}
+
+/// `phrase`, followed by the number of files when that was counted.
+priv fn with_count(phrase: str, n: u64) -> str { if n > 0 { "$phrase ($n)" } else { phrase.clone() } }
+
+priv fn counted_row(path: str, s: Status) -> str {
+    let row = CountedRow {
+        ahead_behind: s.ahead_behind.clone(), branch: s.branch.clone(), changed_files: s.changed_files,
+        conflicts: s.conflicts, needs_pull: s.needs_pull.clone(), needs_push: s.needs_push.clone(),
+        needs_upstream: s.needs_upstream.clone(), ok: s.ok(), operation: operation_name(s.operation),
+        path: path.clone(), stashes: s.stashes, uncommitted: s.uncommitted, untracked: s.untracked,
+        untracked_files: s.untracked_files,
+    }
+    "${std.json.encode(row)}\n"
+}
+
 priv fn format_status(path: str, s: Status, style: Style) -> str {
     if s.ok() && style.hide_ok { return "" }
+    if style.json && style.counts { return counted_row(path, s) }
     if style.json {
         let row = StatusRow {
             branch: s.branch.clone(), conflicts: s.conflicts, operation: operation_name(s.operation), needs_pull: s.needs_pull.clone(), needs_push: s.needs_push.clone(),
@@ -81,11 +120,11 @@ priv fn format_status(path: str, s: Status, style: Style) -> str {
         return "${std.json.encode(row)}\n"
     }
     let parts: Vec<str> = []
-    if !s.needs_push.is_empty() { parts.push(paint(style, YELLOW, "Needs push (${std.text.join(s.needs_push, ",")})")) }
-    if !s.needs_pull.is_empty() { parts.push(paint(style, BLUE, "Needs pull (${std.text.join(s.needs_pull, ",")})")) }
+    if !s.needs_push.is_empty() { parts.push(paint(style, YELLOW, "Needs push (${branch_list(s, s.needs_push, false)})")) }
+    if !s.needs_pull.is_empty() { parts.push(paint(style, BLUE, "Needs pull (${branch_list(s, s.needs_pull, true)})")) }
     if !s.needs_upstream.is_empty() { parts.push(paint(style, PURPLE, "Needs upstream (${std.text.join(s.needs_upstream, ",")})")) }
-    if s.uncommitted { parts.push(paint(style, RED, "Uncommitted changes")) }
-    if s.untracked { parts.push(paint(style, CYAN, "Untracked files")) }
+    if s.uncommitted { parts.push(paint(style, RED, with_count("Uncommitted changes", s.changed_files))) }
+    if s.untracked { parts.push(paint(style, CYAN, with_count("Untracked files", s.untracked_files))) }
     if s.stashes > 0 { parts.push(paint(style, YELLOW, "${s.stashes} stashes")) }
     let unfinished = match s.operation {
         .None => "",

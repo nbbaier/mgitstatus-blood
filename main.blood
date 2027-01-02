@@ -22,6 +22,7 @@ priv struct StatusArgs {
     @cli.Command(short: "f", help: "Run 'git fetch' in each repository first (slow)") fetch: bool,
     @cli.Command(short: "w", negatable: true, help: "Warn about directories that are not Git repositories") warn: Option<bool>,
     @cli.Command(negatable: true, help: "Print one status per line") flatten: Option<bool>,
+    @cli.Command(negatable: true, help: "Show how many commits and files are behind each status") counts: Option<bool>,
     @cli.Command(help: "Print one JSON object per repository") json: bool,
     @cli.Command(conflicts: "depth", help: "Check only the named directories") no_depth: bool,
     @cli.Command(negate: "--stream", help: "Print everything at the end instead of as it is ready") no_stream: Option<bool>,
@@ -165,11 +166,12 @@ priv fn run_status(args: StatusArgs) -> u8 needs { std.sys.Fs, std.sys.Env, std.
         uncommitted: s.switch(opposite(args.no_uncommitted), .Uncommitted, true),
         untracked: s.switch(opposite(args.no_untracked), .Untracked, true),
         stashes: s.switch(opposite(args.no_stashes), .Stashes, true),
+        counts: s.switch(args.counts, .Counts, false),
     }
     let style = Style {
         color: s.switch(args.color, .Color, std.sys.Stdio.is_tty(1)), json: args.json,
         flatten: s.switch(args.flatten, .Flatten, false), branch: s.switch(args.branch, .Branch, false),
-        hide_ok: !s.switch(opposite(args.no_ok), .Ok, true),
+        hide_ok: !s.switch(opposite(args.no_ok), .Ok, true), counts: checks.counts,
     }
     let flags = ScanFlags {
         dirs: args.dirs.clone(), exclude: args.exclude.clone(), depth: args.depth, no_depth: args.no_depth,

@@ -9,6 +9,14 @@ pub enum Problem { Locked, UnsafeOwner }
 @derive(Eq, Show, Copy)
 pub enum Operation { None, Merge, Rebase, CherryPick }
 
+/// How many commits a branch and its upstream each have that the other doesn't.
+@derive(Eq, Show, std.Json)
+pub struct AheadBehind {
+    pub branch: str
+    pub ahead: u64
+    pub behind: u64
+}
+
 @derive(Eq, Show)
 pub struct Status {
     pub branch: str = ""
@@ -23,9 +31,13 @@ pub struct Status {
     pub operation: Operation = .None
     /// The index has unmerged paths.
     pub conflicts: bool = false
+    /// The rest is filled in only when counts are asked for.
+    pub ahead_behind: Vec<AheadBehind>
+    pub changed_files: u64 = 0
+    pub untracked_files: u64 = 0
 }
 
-pub fn Status.empty() -> Status { Status { needs_push: [], needs_pull: [], needs_upstream: [] } }
+pub fn Status.empty() -> Status { Status { needs_push: [], needs_pull: [], needs_upstream: [], ahead_behind: [] } }
 
 pub fn Status.ok(s: Status) -> bool {
     s.needs_push.is_empty() && s.needs_pull.is_empty() && s.needs_upstream.is_empty()
@@ -63,6 +75,8 @@ pub struct Checks {
     pub uncommitted: bool = true
     pub untracked: bool = true
     pub stashes: bool = true
+    /// Also count the commits and files behind each answer.
+    pub counts: bool = false
 }
 
 /// `pkg/git` can't answer for this repository.
@@ -157,6 +171,11 @@ pub fn check(
     }
     // An unfinished operation is uncommitted work, so that check covers it.
     if checks.uncommitted { status.operation = find_operation(path, loc.git_dir, in_process) }
+    // `git` does the counting, and only where something was found, so a plain scan costs the same.
+    if checks.counts {
+        count_commits(path, loc.git_dir, checks, mut status)
+        count_files(path, loc.git_dir, checks, mut status)
+    }
     .Checked(status)
 }
 
@@ -178,6 +197,39 @@ priv fn find_operation(path: str, git_dir: str, in_process: bool) -> Operation n
         return .CherryPick
     }
     .None
+}
+
+priv fn count_commits(path: str, git_dir: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
+    let names = status.needs_push.clone()
+    for name in status.needs_pull { if !names.contains(name) { names.push(name.clone()) } }
+    names.sort()
+    for name in names {
+        let range = "refs/heads/${name}...${name}@{upstream}"
+        let .Some(out) = git_output(path, git_dir, ["rev-list", "--left-right", "--count", range, "--"]) else { continue }
+        let .Some(counts) = parse_rev_counts(out) else { continue }
+        status.ahead_behind.push(AheadBehind {
+            branch: name.clone(),
+            ahead: if checks.push { counts.0 } else { 0 },
+            behind: if checks.pull { counts.1 } else { 0 },
+        })
+    }
+}
+
+/// `git rev-list --left-right --count` output: the left count, a tab and the right count.
+pub fn parse_rev_counts(text: str) -> Option<(u64, u64)> {
+    let f = text.trim().split("\t")
+    if f.len() != 2 { return .None }
+    try { .Some((std.num.parse_u64(f[0])?, std.num.parse_u64(f[1])?)) } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+}
+
+priv fn count_files(path: str, git_dir: str, checks: Checks, mut status: Status) needs { std.sys.Process } {
+    if !status.uncommitted && !status.untracked { return }
+    let .Some(text) = git_status(path, git_dir, if checks.untracked { "normal" } else { "no" }) else { return }
+    let changes = parse_changes(text)
+    if status.uncommitted { status.changed_files = changes.changed_files }
+    if status.untracked { status.untracked_files = changes.untracked_files }
 }
 
 /// Opens the repository at `path`. `git.open` also searches the parents, so a damaged `.git`
@@ -357,7 +409,13 @@ priv fn find_edits(repo: git.Repo, ix: git.index.Index) -> Edits needs { std.sys
 }
 
 @derive(Copy, Eq, Show)
-pub struct Changes { pub uncommitted: bool, pub untracked: bool, pub conflicts: bool = false }
+pub struct Changes {
+    pub uncommitted: bool
+    pub untracked: bool
+    pub conflicts: bool = false
+    pub changed_files: u64 = 0
+    pub untracked_files: u64 = 0
+}
 
 /// The `git status --porcelain` codes for a path with a conflict.
 priv const UNMERGED: Vec<str> = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"]
@@ -366,15 +424,23 @@ priv const UNMERGED: Vec<str> = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"]
 pub fn parse_changes(text: str) -> Changes {
     let changes = Changes { uncommitted: false, untracked: false }
     for line in text.lines() {
-        if line.starts_with("??") { changes.untracked = true }
-        else if !line.is_empty() { changes.uncommitted = true }
+        if line.starts_with("??") {
+            changes.untracked = true
+            changes.untracked_files += 1
+        } else if !line.is_empty() {
+            changes.uncommitted = true
+            changes.changed_files += 1
+        }
         if line.len() > 2 && UNMERGED.contains(line[0..2]) { changes.conflicts = true }
     }
     changes
 }
 
 priv fn git_status(path: str, git_dir: str, untracked: str) -> Option<str> needs { std.sys.Process } {
-    git_output(path, git_dir, ["status", "--porcelain", "--ignore-submodules=untracked", "--untracked-files=$untracked"])
+    // A rename is one entry, as it is by default, whatever the user has set.
+    git_output(path, git_dir, [
+        "-c", "status.renames=true", "status", "--porcelain", "--ignore-submodules=untracked", "--untracked-files=$untracked",
+    ])
 }
 
 priv fn worktree_from_git(path: str, git_dir: str, checks: Checks, mut status: Status) needs { std.sys.Process } {

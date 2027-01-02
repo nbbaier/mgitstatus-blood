@@ -69,6 +69,36 @@ test "porcelain status" {
     assert !c.untracked && !c.uncommitted
 }
 
+test "porcelain status counts entries" {
+    let found = parse_changes("M  a\nMM b\nR  c -> d\nUU e\n D f\n?? dir/\n?? g\n")
+    assert found.changed_files == 5 && found.untracked_files == 2
+}
+
+test "commit counts from git" {
+    assert parse_rev_counts("3\t2\n") == .Some((3, 2))
+    assert parse_rev_counts("") == .None
+    assert parse_rev_counts("3\n") == .None
+    assert parse_rev_counts("a\tb\n") == .None
+}
+
+priv fn counted() -> Outcome {
+    .Checked(Status {
+        needs_push: ["feat", "main"], needs_pull: ["main"], uncommitted: true, untracked: true, changed_files: 4,
+        untracked_files: 2,
+        ahead_behind: [
+            AheadBehind { branch: "feat", ahead: 1, behind: 0 }, AheadBehind { branch: "main", ahead: 3, behind: 2 },
+        ],
+        ..Status.empty()
+    })
+}
+
+test "counts follow the phrases they belong to" {
+    assert format_outcome("a", counted(), Style {})
+        == "a: Needs push (feat 1,main 3) Needs pull (main 2) Uncommitted changes (4) Untracked files (2)\n"
+    assert format_outcome("a", counted(), Style { json: true, counts: true })
+        == "{\"ahead_behind\":[{\"branch\":\"feat\",\"ahead\":1,\"behind\":0},{\"branch\":\"main\",\"ahead\":3,\"behind\":2}],\"branch\":\"\",\"changed_files\":4,\"conflicts\":false,\"needs_pull\":[\"main\"],\"needs_push\":[\"feat\",\"main\"],\"needs_upstream\":[],\"ok\":false,\"operation\":null,\"path\":\"a\",\"stashes\":0,\"uncommitted\":true,\"untracked\":true,\"untracked_files\":2}\n"
+}
+
 test "porcelain status marks conflicts" {
     for code in ["DD", "AU", "UD", "UA", "DU", "AA", "UU"] {
         let found = parse_changes("$code a.txt\n")

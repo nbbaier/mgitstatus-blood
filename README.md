@@ -49,6 +49,19 @@ stopped at an `edit` step. `--no-uncommitted` leaves these labels out too. With 
 repository has `operation` (`"merge"`, `"rebase"`, `"cherry-pick"` or `null`) and `conflicts`
 (`true` or `false`).
 
+`--counts` adds how many commits and files are behind each phrase:
+
+```
+/home/me/Code/project-b: Needs push (main 3,feat 1) Needs pull (main 2) Uncommitted changes (4) Untracked files (2)
+```
+
+A branch's number is the commits that it, or its upstream, has and the other doesn't. File numbers
+are the entries `git status --porcelain` lists, so a file with staged and unstaged edits counts
+once, a rename counts once, and so does a folder with nothing tracked in it. With `--json`, each
+repository also has `ahead_behind` (`branch`, `ahead` and `behind` for each branch that differs from
+its upstream), `changed_files` and `untracked_files`. Counting runs `git` in the repositories that
+have something to count, so it is a little slower.
+
 `--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
 more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
 scan. A glob such as `**/vendor` matches gitignore-style paths. Any other relative `PATH` matches
@@ -93,7 +106,7 @@ With this, plain `mgitstatus` scans `~/Code` and `~/work` from any directory, an
 | `root` | A full path, or one that starts with `~/`. Repeat it for more. | `DIR` |
 | `exclude` | The same as `--exclude`, and `~/` works. Repeat it for more. | `--exclude` |
 | `depth` | A number, with 0 for no limit | `--depth` |
-| `branch`, `color`, `flatten`, `warn` | `true` or `false` | `--branch` / `--no-branch`, and so on |
+| `branch`, `color`, `counts`, `flatten`, `warn` | `true` or `false` | `--branch` / `--no-branch`, and so on |
 | `ok`, `push`, `pull`, `upstream`, `uncommitted`, `untracked`, `stashes`, `stream` | `true` or `false` | `--ok` / `--no-ok`, and so on |
 
 Flags win over settings, and settings win over the built-in defaults. When a flag and its opposite
@@ -156,6 +169,7 @@ and ignore files itself, through Blood's `git` and `walk` packages. It runs `git
 - to confirm that an edited file really changed, since clean filters such as git-crypt can make an
   untouched file look edited
 - when a repository has submodules, config includes, or a format Blood's `git` package can't read
+- to count commits and files, with `--counts`
 
 It never writes to a repository, except when you ask it to fetch.
 
@@ -170,6 +184,7 @@ It never writes to a repository, except when you ask it to fetch.
 - A directory that doesn't exist is an error, with exit status 1.
 - The exit status is also 1 when a reported repository needs attention. The Go version exits 0
   unless a scan directory is missing.
+- `--counts` shows how many commits and files are behind each status.
 - Unfinished merges, rebases and cherry-picks are labelled, as are conflicts.
 - A summary line is printed on stderr after the report.
 - Branches are listed in name order.

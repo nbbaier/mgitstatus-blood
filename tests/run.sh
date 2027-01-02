@@ -191,6 +191,46 @@ for flag in --stream --no-stream; do
 done
 echo "ok: the summary counts repositories by state"
 
+# --counts puts numbers in the phrases. They are the ones `git` itself gives.
+mkdir "$R/counts"; cd "$R/counts"
+g init -q --bare "$R/remotes/counts.git"
+mk both; (cd both; g remote add origin "$R/remotes/counts.git"; g push -qu origin main; g checkout -qb feat; g push -qu origin feat; c . f1; g checkout -q main
+  c . r1; c . r2; g push -q; g reset -q --hard HEAD~2; c . m1; c . m2; c . m3)
+g init -q --bare "$R/remotes/files.git"
+mk files; (cd files; for f in edit del both old; do echo "$f" > "$f"; done; g add .; g commit -qm files; g remote add origin "$R/remotes/files.git"; g push -qu origin main
+  echo x >> edit; rm del; echo x >> both; g add both; echo y >> both; g mv old renamed; echo n > added; g add added
+  mkdir newdir; echo 1 > newdir/1; echo 2 > newdir/2; echo 3 > newdir/3; echo n > loose)
+cp -R both both-git; git -C both-git config include.path /dev/null; cp -R files files-git; git -C files-git config include.path /dev/null
+# A setting of the user's can't change what is counted.
+cp -R files no-renames; git -C no-renames config status.renames false
+cp -R ../w/unrelated ../w/conflict ../w/clean ../w/empty .
+push="Needs push (feat 1,main 3) Needs pull (main 2)"
+label "both: $push" 1 --counts both
+label "both-git: $push" 1 --counts both-git
+label "both: Needs pull (main 2)" 1 --counts --no-push both
+label "both: Needs push (feat 1,main 3)" 1 --counts --no-pull both
+label "both: Needs push (feat,main) Needs pull (main)" 1 both
+changed="Uncommitted changes (5) Untracked files (2)"
+label "files: $changed" 1 --counts files
+label "files-git: $changed" 1 --counts files-git
+label "no-renames: $changed" 1 --counts no-renames
+label "files: Uncommitted changes (5)" 1 --counts --no-untracked files
+label "files: Untracked files (2)" 1 --counts --no-uncommitted files
+label "files: Uncommitted changes Untracked files" 1 files
+label "files: Uncommitted changes (5)
+files: Untracked files (2)" 1 --counts --flatten files
+label "unrelated: Needs push (main 1) Needs pull (main 1)" 1 --counts unrelated
+label "conflict: Needs push (main 1) Needs upstream (o) Uncommitted changes (1) Merge in progress Conflicts" 1 --counts conflict
+label "clean: ok" 0 --counts clean
+label "" 0 --counts -e clean
+# A repository without a commit is uncommitted with nothing to count.
+label "empty: Uncommitted changes" 1 --counts empty
+json='{"ahead_behind":[{"branch":"feat","ahead":1,"behind":0},{"branch":"main","ahead":3,"behind":2}],"branch":"main","changed_files":0,"conflicts":false,"needs_pull":["main"],"needs_push":["feat","main"],"needs_upstream":[],"ok":false,"operation":null,"path":"both","stashes":0,"uncommitted":false,"untracked":false,"untracked_files":0}'
+label "$json" 1 --counts --json both
+label '{"ahead_behind":[],"branch":"main","changed_files":5,"conflicts":false,"needs_pull":[],"needs_push":[],"needs_upstream":[],"ok":false,"operation":null,"path":"files","stashes":0,"uncommitted":true,"untracked":true,"untracked_files":2}' 1 --counts --json files
+label '{"branch":"main","conflicts":false,"needs_pull":["main"],"needs_push":["feat","main"],"needs_upstream":[],"ok":false,"operation":null,"path":"both","stashes":0,"uncommitted":false,"untracked":false}' 1 --json both
+echo "ok: --counts gives the numbers git does"
+
 cd "$R/w"
 # `remotes` prints what `git remote -v` lists for fetching, with rewrites and includes applied.
 printf '[url "ssh://git@example.net/"]\n\tinsteadOf = short:\n' >> "$HOME/.gitconfig"

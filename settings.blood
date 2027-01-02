@@ -3,7 +3,7 @@ namespace mgitstatus
 
 /// The on/off settings. Each is named after a long flag, without its `no-`.
 @derive(Copy, Eq, Hash, Show)
-pub enum Switch { Branch, Color, Ok, Warn, Flatten, Stream, Push, Pull, Upstream, Uncommitted, Untracked, Stashes }
+pub enum Switch { Branch, Color, Ok, Warn, Flatten, Stream, Push, Pull, Upstream, Uncommitted, Untracked, Stashes, Counts }
 
 priv fn find_switch(name: str) -> Option<Switch> {
     match name {
@@ -19,6 +19,7 @@ priv fn find_switch(name: str) -> Option<Switch> {
         "uncommitted" => .Some(.Uncommitted),
         "untracked" => .Some(.Untracked),
         "stashes" => .Some(.Stashes),
+        "counts" => .Some(.Counts),
         _ => .None,
     }
 }
