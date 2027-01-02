@@ -201,6 +201,23 @@ test "repositories after a symlink are still found" {
     }
 }
 
+test "a directory an earlier root listed is left out, however it is spelled" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("mgs")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all(t.join("real/repo/.git"))?
+        std.sys.Fs.symlink(t.join("real"), t.join("link"))?
+        let seen: Set<std.sys.FileId> = Set.new()
+        let inner = find_dirs(t.join("real"), .Unlimited, [])?
+        assert unseen(move inner.found, mut seen).len() == 2
+        let linked = find_dirs(t.join("link"), .Unlimited, [])?
+        assert unseen(move linked.found, mut seen).is_empty()
+        let all = find_dirs(t.path(), .Unlimited, [])?
+        let wider = [f.path.clone() for f in unseen(move all.found, mut seen)]
+        assert wider == [t.path()]
+    }
+}
+
 test "exclude skips a directory and everything under it" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("mgs")?

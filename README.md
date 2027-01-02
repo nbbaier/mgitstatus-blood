@@ -62,6 +62,10 @@ repository also has `ahead_behind` (`branch`, `ahead` and `behind` for each bran
 its upstream), `changed_files` and `untracked_files`. Counting runs `git` in the repositories that
 have something to count, so it is a little slower.
 
+When more than one directory is scanned, a repository that an earlier one already reached is not
+reported again, as when one is inside another or is a symlink to it. It is shown under the path it
+was first found by, and directories are taken in the order you name or configure them.
+
 `--exclude PATH` skips matching directories and everything under them. Repeat the flag to skip
 more than one pattern. A bare name such as `node_modules` matches that directory anywhere in the
 scan. A glob such as `**/vendor` matches gitignore-style paths. Any other relative `PATH` matches
@@ -183,6 +187,7 @@ It never writes to a repository, except when you ask it to fetch.
 - A repository reached through a symlink is shown under the link's path, once per target. Links
   count toward `--depth`.
 - `-w` doesn't list the folders inside `.git`.
+- A repository that several scan directories reach is reported once.
 - A directory that doesn't exist is an error, with exit status 1.
 - The exit status is also 1 when a reported repository needs attention. The Go version exits 0
   unless a scan directory is missing.

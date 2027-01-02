@@ -237,6 +237,54 @@ label '{"ahead_behind":[],"branch":"main","changed_files":5,"conflicts":false,"n
 label '{"branch":"main","conflicts":false,"needs_pull":["main"],"needs_push":["feat","main"],"needs_upstream":[],"ok":false,"operation":null,"path":"both","stashes":0,"uncommitted":false,"untracked":false}' 1 --json both
 echo "ok: --counts gives the numbers git does"
 
+# A repository that several scan roots reach is reported once, as the first of them found it.
+once(){
+  want=$1; shift; code=0; got=$("$bin" --no-upstream "$@" 2>/dev/null) || code=$?
+  if [ "$got" != "$want" ] || [ "$code" != 0 ]; then echo "fail: '$*' printed '$got' and exited $code, not '$want' and 0"; exit 1; fi
+}
+mkdir "$R/roots"; cd "$R/roots"
+mk code/b; mk code/work/a; mk code/work/x/far; ln -s code link; ln -s code/work into
+a="code/work/a: ok"; b="code/b: ok"; far="code/work/x/far: ok"
+once "$b
+$a" code
+# Nested roots, in either order. The inner one also reaches a repository the outer one's depth doesn't.
+once "$b
+$a
+$far" code code/work
+once "$a
+$far
+$b" code/work code
+once "$b
+$a" code ./code "$PWD/code" code
+once "link/b: ok
+link/work/a: ok" link code
+once "$b
+$a
+into/x/far: ok" code into
+# A filesystem that ignores case has one more way to spell a root.
+if [ -d CODE ]; then once "$b
+$a" code CODE; fi
+warned=$("$bin" --no-upstream -w -d 0 code code/work .//code 2>/dev/null)
+if [ -n "$(printf '%s\n' "$warned" | sort | uniq -d)" ] || ! printf '%s\n' "$warned" | grep -qx 'code/work: not a git repo'; then
+  echo "fail: -w over nested roots should list each directory once, not '$warned'"; exit 1
+fi
+git -C code/b worktree add -q -b other ../b-linked
+once "code/b: ok
+code/b-linked: ok
+$a" code code/work/a
+git -C code/b worktree remove ../b-linked
+# Under one root, a link to a repository still lists it twice.
+mk one/r; ln -s r one/r-link
+once "one/r: ok
+one/r-link: ok" one one
+got=$("$bin" remotes code code/work/a)
+if [ "$got" != "code/b: no remotes
+code/work/a: no remotes" ]; then echo "fail: remotes over nested roots printed '$got'"; exit 1; fi
+got=$("$bin" --no-upstream --json code code/work/a 2>/dev/null | wc -l | tr -d ' ')
+if [ "$got" != 2 ]; then echo "fail: --json over nested roots printed $got rows, not 2"; exit 1; fi
+sum "mgitstatus: 2 repositories: 2 ok" --no-upstream code code/work/a
+echo "ok: overlapping roots report a repository once"
+
 cd "$R/w"
 # `remotes` prints what `git remote -v` lists for fetching, with rewrites and includes applied.
 printf '[url "ssh://git@example.net/"]\n\tinsteadOf = short:\n' >> "$HOME/.gitconfig"

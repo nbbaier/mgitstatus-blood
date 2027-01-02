@@ -24,6 +24,29 @@ priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+/// Which directory `path` leads to, however it is spelled, or `.None` when that can't be told.
+priv fn identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.file_id() } catch {
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+/// Leaves out the directories that an earlier root listed, and remembers the rest. Call it once for
+/// each root, so that a directory one root reaches twice stays twice.
+pub fn unseen(move found: Vec<Found>, mut seen: Set<std.sys.FileId>) -> Vec<Found> needs { std.sys.Fs } {
+    let kept: Vec<Found> = []
+    let ids: Vec<std.sys.FileId> = []
+    for f in move found {
+        if identity(f.path) is .Some(id) {
+            if seen.contains(id) { continue }
+            ids.push(id)
+        }
+        kept.push(f)
+    }
+    for id in ids { seen.insert(id) }
+    kept
+}
+
 priv fn is_gitfile(path: str) -> bool needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { .. } | std.Malformed { .. } => return false,
